@@ -48,6 +48,7 @@ import {
   flushPendingDeletes
 } from './lib/firebase';
 import confetti from 'canvas-confetti';
+import { exportAllSavedQRsZip } from './utils/export-zip';
 import { 
   Sparkles, 
   Printer, 
@@ -1204,16 +1205,17 @@ function MainApp() {
         onStartNew={handleStartNew}
         onOpenTemplates={() => setIsTemplatesOpen(true)}
         onOpenScanner={() => setIsScannerOpen(true)}
-        onQuickExport={() => {
-          if (currentView !== 'studio') {
-            setCurrentView('studio');
-            setTimeout(() => {
-              const downloadBtn = document.querySelector('button[title="Download PNG"]') as HTMLButtonElement;
-              downloadBtn?.click();
-            }, 250);
-          } else {
-            const downloadBtn = document.querySelector('button[title="Download PNG"]') as HTMLButtonElement;
-            downloadBtn?.click();
+        onQuickExport={async () => {
+          const items = savedItemsRef.current;
+          if (!items.length) {
+            window.alert('You have no saved QR codes yet. Save a QR code first, then Export will download them all as a ZIP.');
+            return;
+          }
+          try {
+            await exportAllSavedQRsZip(items);
+          } catch (err) {
+            console.error('Export failed:', err);
+            window.alert('Export failed. Please try again.');
           }
         }}
         historyCount={savedItems.length}
