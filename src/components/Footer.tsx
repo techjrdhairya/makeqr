@@ -34,6 +34,12 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => (
           Help &amp; FAQ
         </button>
         <a
+          href="/report"
+          className="text-slate-600 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-indigo-300"
+        >
+          Report a QR code
+        </a>
+        <a
           href={`mailto:${SUPPORT_EMAIL}`}
           className="inline-flex items-center gap-1.5 text-slate-600 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-indigo-300"
         >

@@ -543,30 +543,82 @@ export function getFileViewerUrl(fileId: string): string {
 /**
  * Delete a specific file from IndexedDB, localStorage, and Firestore
  */
-export async function deleteFileFromStore(id: string, userId?: string): Promise<void> {
+/** Removes a file from this device only (IndexedDB record, its custom-slug alias, local backups). */
+export async function purgeLocalFile(id: string): Promise<void> {
+  const keys = new Set<string>([id]);
   try {
     const db = await openDB();
-    await new Promise<void>((resolve, reject) => {
+    await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const rec = getReq.result as FileData | undefined;
+        if (rec?.customSlug) keys.add(rec.customSlug); // the alias record saved under the slug
+        keys.forEach((k) => store.delete(k));
+      };
+      getReq.onerror = () => store.delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     });
   } catch (err) {
     console.warn('Could not delete from IndexedDB:', err);
   }
-
   try {
-    localStorage.removeItem(`makeqr_file_${id}`);
-    localStorage.removeItem(id);
+    keys.forEach((k) => {
+      localStorage.removeItem(`makeqr_file_${k}`);
+      localStorage.removeItem(k);
+    });
   } catch {}
+}
 
-  // Delete from Firestore
+// Deletes that have not been confirmed by the server and cloud yet. They are retried on sign-in,
+// when the connection returns, and every minute, so a delete is never silently lost.
+const PENDING_FILE_DELETES_KEY = 'makeqr_pending_file_deletes_v1';
+export function getPendingFileDeletes(): string[] {
   try {
-    await deleteUserFileFromFirestore(id, userId);
+    const list = JSON.parse(localStorage.getItem(PENDING_FILE_DELETES_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+function setPendingFileDeletes(ids: string[]) {
+  try { localStorage.setItem(PENDING_FILE_DELETES_KEY, JSON.stringify(Array.from(new Set(ids)))); } catch {}
+}
+
+async function deleteFileRemotely(id: string, userId?: string): Promise<boolean> {
+  let ok = true;
+  // 1. The server copy (record, bytes and the short link that opens it)
+  try {
+    const res = await fetch(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    // 404 = already gone, 403 = not ours (retrying can never help); anything else is retried
+    if (!res.ok && res.status !== 404 && res.status !== 403) ok = false;
+  } catch {
+    ok = false;
+  }
+  // 2. The account's cloud copy
+  try {
+    if (!(await deleteUserFileFromFirestore(id, userId))) ok = false;
   } catch (err) {
     console.warn('Could not delete file from Firestore:', err);
+    ok = false;
+  }
+  return ok;
+}
+
+export async function deleteFileFromStore(id: string, userId?: string): Promise<void> {
+  await purgeLocalFile(id);
+  setPendingFileDeletes([...getPendingFileDeletes(), id]);
+  if (await deleteFileRemotely(id, userId)) {
+    setPendingFileDeletes(getPendingFileDeletes().filter((x) => x !== id));
+  }
+}
+
+export async function flushPendingFileDeletes(userId?: string): Promise<void> {
+  for (const id of getPendingFileDeletes()) {
+    if (await deleteFileRemotely(id, userId)) {
+      setPendingFileDeletes(getPendingFileDeletes().filter((x) => x !== id));
+    }
   }
 }
 

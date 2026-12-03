@@ -197,6 +197,10 @@ export interface LinkRules {
   activeFrom?: string;
   activeUntil?: string;
   hasPassword?: boolean;
+  fallbackUrl?: string;
+  abUrl?: string;
+  abPercent?: number;
+  langUrls?: Record<string, string>;
 }
 
 export interface QRConfig {

@@ -34,6 +34,7 @@ import { PageInputs } from './inputs/PageInputs';
 import { PAGE_KINDS, createPage } from '../utils/pages';
 import { QUICKLINK_DEFS, DEFAULT_QUICKLINK } from '../utils/quicklinks';
 import { ExpirationSettings } from './inputs/ExpirationSettings';
+import { UtmBuilder } from './inputs/UtmBuilder';
 
 const EventInputs = React.lazy(() => import('./inputs/EventInputs').then(m => ({ default: m.EventInputs })));
 const GeoInputs = React.lazy(() => import('./inputs/GeoInputs').then(m => ({ default: m.GeoInputs })));
@@ -337,6 +338,8 @@ export const ContentInputs: React.FC<ContentInputsProps> = ({ config, onChange, 
               />
             </div>
           </div>
+
+          <UtmBuilder url={config.url} onChange={(url) => onChange({ url })} />
 
           {/* Quick presets */}
           <div>

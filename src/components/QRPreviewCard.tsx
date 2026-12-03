@@ -13,6 +13,7 @@ import {
   CreditCard, 
   Coffee, 
   Sparkles,
+  Share2,
   ChevronDown,
   CheckCircle2,
   FileText,
@@ -260,6 +261,20 @@ export const QRPreviewCard: React.FC<QRPreviewCardProps> = ({
     } catch (err) {
       console.error('Failed to copy to clipboard', err);
     }
+  };
+
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function';
+  const shareImage = () => {
+    if (!displayCanvasRef.current) return;
+    displayCanvasRef.current.toBlob(async (blob) => {
+      if (!blob) return;
+      try {
+        const file = new File([blob], `${(config.name || 'qr-code').replace(/[^a-z0-9_-]+/gi, '_')}.png`, { type: 'image/png' });
+        if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: config.name || 'QR code' });
+      } catch (err) {
+        if ((err as Error)?.name !== 'AbortError') console.error('Share failed', err);
+      }
+    }, 'image/png');
   };
 
   // Save to Library / History
@@ -763,7 +778,7 @@ export const QRPreviewCard: React.FC<QRPreviewCardProps> = ({
         </div>
 
         {/* Secondary Buttons Row */}
-        <div className="grid grid-cols-3 gap-2">
+        <div className={`grid gap-2 ${canShare ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
           {/* Vector SVG */}
           <button
             type="button"
@@ -813,6 +828,19 @@ export const QRPreviewCard: React.FC<QRPreviewCardProps> = ({
             <Printer className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
             <span>Print</span>
           </button>
+
+          {canShare && (
+            <button
+              type="button"
+              id="qr-btn-share"
+              onClick={shareImage}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-indigo-600 transition-colors shadow-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-indigo-300 cursor-pointer"
+              title="Share the QR image"
+            >
+              <Share2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+              <span>Share</span>
+            </button>
+          )}
         </div>
 
         {/* PDF & Batch Row */}

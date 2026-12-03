@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Smartphone, Timer, Lock, Gauge, History, Save, Check, ChevronDown } from 'lucide-react';
+import { Smartphone, Timer, Lock, Gauge, History, Save, Check, ChevronDown, Languages, Split, LifeBuoy } from 'lucide-react';
 import { QRConfig, LinkRules } from '../../types';
 
 interface Props {
@@ -8,6 +8,8 @@ interface Props {
 }
 
 interface HistoryItem { at: number; from: string; to: string }
+
+const LANGS: [string, string][] = [['hi', 'Hindi'], ['gu', 'Gujarati'], ['mr', 'Marathi'], ['bn', 'Bengali'], ['en', 'English'], ['es', 'Spanish']];
 
 /** Advanced rules for a dynamic (short-link) QR: per-device redirect, scan limit, schedule, password, change history. */
 export const LinkRulesPanel: React.FC<Props> = ({ config, onChange }) => {
@@ -18,6 +20,7 @@ export const LinkRulesPanel: React.FC<Props> = ({ config, onChange }) => {
   const [password, setPassword] = useState('');
   const [clearPassword, setClearPassword] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [abStats, setAbStats] = useState<{ a: number; b: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -31,6 +34,7 @@ export const LinkRulesPanel: React.FC<Props> = ({ config, onChange }) => {
         if (!d || cancelled) return;
         if (d.rules) setRules((prev) => ({ ...d.rules, ...prev, hasPassword: d.rules.hasPassword }));
         setHistory(Array.isArray(d.history) ? d.history : []);
+        setAbStats(d.abStats || null);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -61,6 +65,10 @@ export const LinkRulesPanel: React.FC<Props> = ({ config, onChange }) => {
         maxScans: rules.maxScans || 0,
         activeFrom: rules.activeFrom || '',
         activeUntil: rules.activeUntil || '',
+        fallbackUrl: rules.fallbackUrl || '',
+        abUrl: rules.abUrl || '',
+        abPercent: rules.abUrl ? rules.abPercent || 50 : 0,
+        langUrls: rules.langUrls || {},
       };
       if (clearPassword) payload.password = '';
       else if (password) payload.password = password;
@@ -116,6 +124,41 @@ export const LinkRulesPanel: React.FC<Props> = ({ config, onChange }) => {
               <input className={field} placeholder="Android link (Google Play)" value={rules.androidUrl || ''} onChange={(e) => set({ androidUrl: e.target.value })} />
             </div>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Everyone else goes to the main destination.</p>
+          </div>
+
+          <div>
+            <p className={label}><Languages className="h-3.5 w-3.5" /> Send visitors by language</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {LANGS.map(([code, name]) => (
+                <input
+                  key={code} className={field} placeholder={`${name} link`}
+                  value={rules.langUrls?.[code] || ''}
+                  onChange={(e) => set({ langUrls: { ...(rules.langUrls || {}), [code]: e.target.value } })}
+                />
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Uses the visitor’s phone language. Device links above win; everyone else gets the main destination.</p>
+          </div>
+
+          <div>
+            <p className={label}><Split className="h-3.5 w-3.5" /> A/B split test</p>
+            <div className="grid gap-2 sm:grid-cols-[1fr_110px]">
+              <input className={field} placeholder="Second destination (B)" value={rules.abUrl || ''} onChange={(e) => set({ abUrl: e.target.value })} />
+              <input
+                type="number" min={1} max={99} className={field} placeholder="% to B"
+                value={rules.abPercent || ''} onChange={(e) => set({ abPercent: Number(e.target.value) || undefined })}
+              />
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Sends this share of scans (default 50%) to B, the rest to the main link.
+              {abStats && rules.abUrl ? ` So far: A ${abStats.a} · B ${abStats.b}.` : ''}
+            </p>
+          </div>
+
+          <div>
+            <p className={label}><LifeBuoy className="h-3.5 w-3.5" /> Backup link if the site is down</p>
+            <input className={field} placeholder="https://backup-page.com" value={rules.fallbackUrl || ''} onChange={(e) => set({ fallbackUrl: e.target.value })} />
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Checked at most once a minute. Only used when the destination returns an error or times out.</p>
           </div>
 
           <div>

@@ -50,3 +50,23 @@ small pieces) and scan analytics are stored in Firestore (collections `srv_links
 - `GEMINI_API_KEY`
 After deploy the logs should say: `[store] Firestore persistence ENABLED`.
 Add the Render domain to Firebase Authentication > Settings > Authorized domains.
+
+## Bandwidth, safety and smart-link settings (optional env vars)
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `FILE_EGRESS_LIMIT_MB` | `3500` | Hosted-file downloads return 503 once this many MB were served in a calendar month, so the host's bandwidth quota (e.g. 5 GB) is never exceeded. `0` turns the cap off. |
+| `SAFE_BROWSING_API_KEY` | unset | Checks destinations with Google Safe Browsing when a dynamic link is created or edited (free tier). Fails open if Google is unreachable. |
+| `BLOCKED_DOMAINS` | unset | Comma-separated domains that cannot be used as a destination. |
+| `REPORT_AUTO_DISABLE` | `5` | Distinct reporters needed to switch a dynamic link off automatically (minimum 2). |
+
+Notes
+- Reports are written to `data/reports.json` and logged (`[report] ...`). Admins can read them at `GET /api/reports` and re-enable a link with `POST /api/reports/:id/restore`.
+- The monthly download counter is kept in `data/stats.json`. On hosts with an ephemeral disk (Render free) it resets on redeploy/restart, so keep the cap below your real quota.
+- Gzip/brotli-style compression and long-lived caching for `/assets/*` are on by default. `npm install` is required once for the new `compression` dependency.
+- Offline support: `public/sw.js` caches the app shell and hashed assets only (HTTPS only).
+
+## Saving, syncing and deleting (how it works now)
+- Saved QR codes live only on **My QR Codes** (the old history drawer was removed).
+- A QR the cloud has never had is uploaded; one the cloud had and no longer has was deleted on another device and is removed here (never re-uploaded). Failed uploads and deletes are retried when the connection returns and every minute.
+- Deleting a hosted file removes the local copy, the server record and stored bytes, the cloud copy and the short link that opened it (`DELETE /api/files/:id`). Deleting a QR code leaves its hosted file, page and short link alone, so printed codes keep working; delete those separately.

@@ -451,10 +451,11 @@ function setPendingDeletes(uid: string, ids: string[]) {
 }
 
 async function deleteQRDocs(finalUid: string, qrId: string): Promise<boolean> {
+  // The copy under the user's own collection is what the app lists, so that one decides success.
+  // The root copy is an extra; if the rules do not let us remove it we must not retry forever.
   let ok = true;
-  for (const ref of [doc(db, 'users', finalUid, 'qrcodes', qrId), doc(db, 'qrcodes', qrId)]) {
-    try { await deleteDoc(ref); } catch (err) { console.warn('QR delete failed:', err); ok = false; }
-  }
+  try { await deleteDoc(doc(db, 'users', finalUid, 'qrcodes', qrId)); } catch (err) { console.warn('QR delete failed:', err); ok = false; }
+  try { await deleteDoc(doc(db, 'qrcodes', qrId)); } catch (err) { console.info('Root QR copy not removed (not critical):', err); }
   return ok;
 }
 
@@ -477,7 +478,7 @@ export async function flushPendingDeletes(uid: string): Promise<void> {
 
 export function subscribeToUserQRCodes(
   userId: string,
-  onData: (items: SavedQR[]) => void,
+  onData: (items: SavedQR[], meta?: { fromCache: boolean }) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
   const path = `users/${userId}/qrcodes`;
@@ -505,7 +506,7 @@ export function subscribeToUserQRCodes(
           config: data.config,
         } as SavedQR;
       });
-      onData(items);
+      onData(items, { fromCache: snapshot.metadata.fromCache });
     },
     (error) => {
       console.warn('Firestore subscription note:', error.message);
@@ -775,7 +776,7 @@ export async function saveUserFileToFirestore(fileData: FileData, userId?: strin
  */
 export function subscribeToUserFiles(
   userId: string,
-  onData: (files: FileData[]) => void,
+  onData: (files: FileData[], meta?: { fromCache: boolean }) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
   const q = query(
@@ -805,7 +806,7 @@ export function subscribeToUserFiles(
           updatedAt: data.updatedAt,
         };
       });
-      onData(items);
+      onData(items, { fromCache: snapshot.metadata.fromCache });
     },
     (error) => {
       console.warn('Firestore file subscription note:', error.message);

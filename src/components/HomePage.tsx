@@ -28,7 +28,7 @@ interface HomePageProps {
   onSelectType: (type: ContentType) => void;
   onOpenTemplates: () => void;
   onOpenScanner: () => void;
-  onOpenHistory: () => void;
+  onOpenMyCodes: () => void;
   onLoadItem: (item: SavedQR) => void;
   savedItems: SavedQR[];
   currentConfig: QRConfig;
@@ -40,7 +40,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onSelectType,
   onOpenTemplates,
   onOpenScanner,
-  onOpenHistory,
+  onOpenMyCodes,
   onLoadItem,
   savedItems,
   currentConfig,
@@ -184,7 +184,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <span>•</span>
                 <button
                   type="button"
-                  onClick={onOpenHistory}
+                  onClick={onOpenMyCodes}
                   className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer"
                 >
                   <History className="h-3.5 w-3.5 text-indigo-500" />
@@ -264,10 +264,10 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onOpenHistory}
+                onClick={onOpenMyCodes}
                 className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
               >
-                View all in History drawer
+                View all in My QR Codes
               </button>
             </div>
 

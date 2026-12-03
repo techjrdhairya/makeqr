@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import { 
   QrCode, 
   Sparkles, 
-  History, 
   Camera, 
   Download, 
   Cloud, 
@@ -36,7 +35,6 @@ interface NavbarProps {
   onNavigateView?: (v: 'barcode' | 'pricing' | 'support') => void;
   onStartNew: () => void;
   onOpenTemplates: () => void;
-  onOpenHistory: () => void;
   onOpenScanner: () => void;
   onQuickExport: () => void;
   onOpenAIChat?: (role?: 'consultant' | 'places' | 'fast' | 'architect') => void;
@@ -54,7 +52,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onNavigateView,
   onStartNew,
   onOpenTemplates,
-  onOpenHistory,
   onOpenScanner,
   onQuickExport,
   onOpenAIChat,
@@ -235,21 +232,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               title="Scan a QR code" aria-label="Scan a QR code"
             >
               <Camera className="h-4 w-4" />
-            </button>
-
-            {/* History Drawer - desktop only since mobile has My QRs in bottom nav */}
-            <button
-              type="button"
-              onClick={onOpenHistory}
-              className="hidden lg:flex relative p-2 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-white dark:text-slate-300 dark:hover:text-indigo-400 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-              title="My saved QR codes" aria-label="My saved QR codes"
-            >
-              <History className="h-4 w-4" />
-              {historyCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[9px] font-extrabold text-white ring-2 ring-white dark:ring-slate-900">
-                  {historyCount > 9 ? '9+' : historyCount}
-                </span>
-              )}
             </button>
 
             {/* Theme Toggle */}

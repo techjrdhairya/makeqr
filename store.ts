@@ -204,6 +204,18 @@ export async function readBytes(id: string, chunkCount: number): Promise<Buffer 
   return buf;
 }
 
+/** Removes a file's stored bytes (all chunks) and its in-memory copy. */
+export async function deleteBytes(id: string): Promise<void> {
+  cachePurge(id);
+  if (!db) return;
+  const snap = await db.collection('srv_files').doc(id).collection('chunks').select('i').get();
+  for (let i = 0; i < snap.docs.length; i += 300) {
+    const batch = db.batch();
+    snap.docs.slice(i, i + 300).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
 /** How many stored chunks exist for a file (used to repair records that lost their metadata). */
 export async function countChunks(id: string): Promise<number> {
   if (!db) return 0;

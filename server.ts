@@ -5,6 +5,7 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import * as store from './store';
 import crypto from 'crypto';
+import compression from 'compression';
 
 // Load server-only secrets (e.g. GEMINI_API_KEY) from .env when present.
 try { (process as any).loadEnvFile?.('.env'); } catch { /* no .env file */ }
@@ -29,7 +30,13 @@ interface DynamicLinkRecord {
     activeFrom?: string;
     activeUntil?: string;
     passwordHash?: string; // salt:hash
+    fallbackUrl?: string; // used when the destination is down
+    abUrl?: string; // A/B split: second destination
+    abPercent?: number; // % of scans sent to abUrl (1-99)
+    langUrls?: Record<string, string>; // Accept-Language code -> destination
   };
+  disabled?: boolean; // switched off after reports
+  abStats?: { a: number; b: number };
   history?: { at: number; from: string; to: string }[];
   recentScans: {
     timestamp: number;
@@ -150,6 +157,7 @@ const STATS_FILE = path.join(DATA_DIR, 'stats.json');
 interface AppStats {
   totalQrMakes: number;
   lastQrMadeAt?: number;
+  egress?: { month: string; bytes: number; fileBytes: number };
 }
 let appStats: AppStats = { totalQrMakes: 48 };
 
@@ -475,6 +483,107 @@ button{margin-top:12px;width:100%;background:#6366f1;color:#fff;border:0;padding
 .err{color:#f43f5e;font-size:13px;margin-top:8px}</style></head><body><div class="card"><h1>${escHtml(title)}</h1><p>${escHtml(message)}</p>${extra}</div></body></html>`;
 }
 
+
+// ---------- Link safety, smart redirects, bandwidth guard ----------
+const BLOCKED_DOMAINS = (process.env.BLOCKED_DOMAINS || '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+
+/** Returns a message when a destination must be refused, else null. `lenient` skips the scheme check (non-URL QR payloads). */
+function destinationProblem(raw: string, selfHost = '', selfPath = '', lenient = false): string | null {
+  const v = String(raw || '').trim();
+  if (!v || v.startsWith('/')) return null; // empty or internal (file viewer)
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(v) && !/^[^/:]+:\d+(\/|$)/.test(v);
+  if (hasScheme && !/^https?:/i.test(v)) return lenient ? null : 'Only http and https links are allowed.';
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(v) ? v : `https://${v}`); } catch { return lenient ? null : `"${v.slice(0, 60)}" is not a valid link.`; }
+  if (u.username || u.password) return 'Links that contain a username or password are not allowed.';
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return 'Local addresses are not allowed.';
+  if (host.startsWith('[')) return 'IPv6 address links are not allowed.';
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const [a, b] = host.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'Private network addresses are not allowed.';
+  }
+  if (BLOCKED_DOMAINS.some((d) => host === d || host.endsWith('.' + d))) return 'This website is blocked.';
+  if (selfHost && selfPath && host === selfHost && u.pathname.replace(/\/+$/, '').toLowerCase() === selfPath) return 'A QR code cannot redirect to itself.';
+  return null;
+}
+
+/** Optional Google Safe Browsing check (set SAFE_BROWSING_API_KEY; free tier is plenty). Fails open. */
+async function safeBrowsingFlagged(urls: string[]): Promise<boolean> {
+  const key = process.env.SAFE_BROWSING_API_KEY;
+  const list = urls.map((u) => u.trim()).filter((u) => u && !u.startsWith('/') && (/^https?:\/\//i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u)));
+  if (!key || !list.length) return false;
+  try {
+    const r = await fetch(`https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client: { clientId: 'makeqr', clientVersion: '1.0' },
+        threatInfo: {
+          threatTypes: ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE', 'POTENTIALLY_HARMFUL_APPLICATION'],
+          platformTypes: ['ANY_PLATFORM'],
+          threatEntryTypes: ['URL'],
+          threatEntries: list.map((u) => ({ url: /^https?:\/\//i.test(u) ? u : `https://${u}` })),
+        },
+      }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!r.ok) return false;
+    const d: any = await r.json();
+    return Array.isArray(d.matches) && d.matches.length > 0;
+  } catch { return false; }
+}
+
+/** Is the destination answering? Cached for 60 s so a fallback link costs at most one HEAD per minute per URL. */
+const upCache = new Map<string, { up: boolean; t: number }>();
+async function isUp(url: string): Promise<boolean> {
+  const hit = upCache.get(url);
+  if (hit && Date.now() - hit.t < 60_000) return hit.up;
+  let up = true;
+  try {
+    const r = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(2500), headers: { 'user-agent': 'makeqr-healthcheck' } });
+    up = r.status < 500;
+  } catch { up = false; }
+  if (upCache.size > 2000) upCache.clear();
+  upCache.set(url, { up, t: Date.now() });
+  return up;
+}
+
+/** Picks a destination from the visitor's Accept-Language header, e.g. { hi: '...', gu: '...' }. */
+function pickLanguageUrl(map: Record<string, string> | undefined, header: string): string | undefined {
+  if (!map) return undefined;
+  const langs = header.split(',').map((p) => {
+    const [tag, q] = p.trim().split(';q=');
+    return { code: (tag || '').toLowerCase().split('-')[0], q: q ? Number(q) || 0 : 1 };
+  }).filter((l) => l.code).sort((a, b) => b.q - a.q);
+  for (const l of langs) if (map[l.code]) return map[l.code].trim();
+  return undefined;
+}
+
+// Monthly egress counter. File downloads are the only thing that can burn the host's bandwidth quota,
+// so they are switched off (503) once FILE_EGRESS_LIMIT_MB (default 3500) is used up in the month.
+const monthKey = () => new Date().toISOString().slice(0, 7);
+const FILE_EGRESS_LIMIT_BYTES = Math.max(0, Number(process.env.FILE_EGRESS_LIMIT_MB ?? 3500)) * 1024 * 1024;
+let egressDirty = false;
+function addEgress(bytes: number, isFile: boolean) {
+  if (!(bytes > 0)) return;
+  const m = monthKey();
+  let e = appStats.egress;
+  if (!e || e.month !== m) e = appStats.egress = { month: m, bytes: 0, fileBytes: 0 };
+  e.bytes += bytes;
+  if (isFile) e.fileBytes += bytes;
+  egressDirty = true;
+}
+setInterval(() => { if (egressDirty) { egressDirty = false; saveStats(); } }, 5 * 60_000).unref();
+
+// "Report this QR" — stored locally and logged; enough distinct reporters switch the link off.
+interface ReportRecord { id: string; reason: string; note: string; at: number; who: string }
+const REPORTS_FILE = path.join(DATA_DIR, 'reports.json');
+let reports: ReportRecord[] = [];
+try { reports = JSON.parse(fs.readFileSync(REPORTS_FILE, 'utf-8')); } catch { /* none yet */ }
+const saveReports = () => { try { fs.writeFileSync(REPORTS_FILE, JSON.stringify(reports.slice(-500))); } catch { /* read-only disk */ } };
+const AUTO_DISABLE_REPORTS = Math.max(2, Number(process.env.REPORT_AUTO_DISABLE) || 5);
+
 async function startServer() {
   if (CLOUD) {
     try {
@@ -505,6 +614,21 @@ async function startServer() {
     res.json({ status: 'ok' });
   });
 
+  app.use(compression());
+  app.use((req, res, next) => {
+    const sock = req.socket;
+    const start = sock?.bytesWritten || 0;
+    res.on('close', () => addEgress((sock?.bytesWritten || 0) - start, /^\/api\/files\/[^/]+\/raw/.test(req.path)));
+    next();
+  });
+  app.use('/api/files/:id/raw', (req, res, next) => {
+    const e = appStats.egress;
+    if (FILE_EGRESS_LIMIT_BYTES && e && e.month === monthKey() && e.fileBytes >= FILE_EGRESS_LIMIT_BYTES) {
+      res.setHeader('Retry-After', '86400');
+      return res.status(503).send('The monthly download limit has been reached. Please try again next month.');
+    }
+    next();
+  });
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
@@ -520,11 +644,13 @@ async function startServer() {
 
   // Serve static assets from public folder directly with proper headers for video streaming
   app.use(express.static(path.join(process.cwd(), 'public'), {
+    maxAge: '1d',
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('.mp4')) {
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('Accept-Ranges', 'bytes');
       }
+      if (/(^|[\\/])(sw\.js|manifest\.webmanifest)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
     }
   }));
 
@@ -829,6 +955,10 @@ async function startServer() {
       }
     }
 
+    if (record.disabled) {
+      return res.status(403).send(infoPage('QR code switched off', 'This QR code was reported and is under review.'));
+    }
+
     // Advanced rules: schedule, scan limit, password
     const rules = record.rules || {};
     const nowMs = Date.now();
@@ -847,6 +977,22 @@ async function startServer() {
         `<form method="POST" action="/unlock/${encodeURIComponent(record.id)}"><input type="password" name="password" placeholder="Password" autofocus required><button type="submit">Unlock</button></form>`));
     }
 
+    // Pick the destination: device > language > A/B split
+    let dest = record.targetUrl.trim();
+    const uaStr = String(req.headers['user-agent'] || '');
+    if (rules.iosUrl && /iPhone|iPad|iPod/i.test(uaStr)) dest = rules.iosUrl.trim();
+    else if (rules.androidUrl && /Android/i.test(uaStr)) dest = rules.androidUrl.trim();
+    else {
+      const langDest = pickLanguageUrl(rules.langUrls, String(req.headers['accept-language'] || ''));
+      if (langDest) dest = langDest;
+      else if (rules.abUrl) {
+        const toB = Math.random() * 100 < (rules.abPercent || 50);
+        if (toB) dest = rules.abUrl.trim();
+        record.abStats = record.abStats || { a: 0, b: 0 };
+        record.abStats[toB ? 'b' : 'a']++;
+      }
+    }
+
     // Log the scan
     record.scanCount = (record.scanCount || 0) + 1;
     record.lastScannedAt = Date.now();
@@ -863,11 +1009,6 @@ async function startServer() {
     saveLinksToFile();
     recordScan(record.id, req);
 
-    // Ensure valid URL scheme before redirect (with optional per-device destination)
-    let dest = record.targetUrl.trim();
-    const uaStr = String(req.headers['user-agent'] || '');
-    if (rules.iosUrl && /iPhone|iPad|iPod/i.test(uaStr)) dest = rules.iosUrl.trim();
-    else if (rules.androidUrl && /Android/i.test(uaStr)) dest = rules.androidUrl.trim();
     if (dest.startsWith('/')) {
       // Mark so the file viewer page load isn't counted a second time
       if (dest.includes('?file=') && !dest.includes('via=')) dest += '&via=s';
@@ -877,6 +1018,13 @@ async function startServer() {
       dest = 'https://' + dest;
     }
 
+    // Fallback: if the destination is down, send people to the backup link instead
+    const fb = (rules.fallbackUrl || '').trim();
+    if (fb) {
+      const fbUrl = /^https?:\/\//i.test(fb) || fb.startsWith('/') ? fb : 'https://' + fb;
+      isUp(dest).then((up) => res.redirect(302, up ? dest : fbUrl)).catch(() => res.redirect(302, dest));
+      return;
+    }
     return res.redirect(302, dest);
   };
 
@@ -903,6 +1051,48 @@ async function startServer() {
     }));
   });
  
+  // --- Report a QR code ---
+  const reportForm = (id = '', note = '') => infoPage('Report a QR code',
+    'Does a MakeQR link lead somewhere harmful, a scam or abusive content? Tell us and we will review it.',
+    `${note ? `<p class="err" style="color:#34d399">${escHtml(note)}</p>` : ''}<form method="POST" action="/report">
+<input name="id" placeholder="QR link or name, e.g. my-link" value="${escHtml(id)}" required maxlength="200">
+<select name="reason" style="width:100%;padding:12px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#fff;font-size:15px;margin-top:12px">
+<option>Scam or phishing</option><option>Malware or unsafe download</option><option>Adult or abusive content</option><option>Other</option></select>
+<input name="note" placeholder="Details (optional)" maxlength="300"><button type="submit">Send report</button></form>`);
+  app.get('/report', (req, res) => res.send(reportForm(String(req.query.id || '').slice(0, 200))));
+  app.get('/report/:id', (req, res) => res.send(reportForm(String(req.params.id || '').slice(0, 200))));
+  app.post('/report', rateLimit(5), (req, res) => {
+    const slug = String(req.body?.id || '').trim().replace(/^https?:\/\/[^/]+\//i, '').split(/[?#]/)[0].replace(/\/+$/, '').toLowerCase().slice(0, 200);
+    const reason = String(req.body?.reason || 'Other').slice(0, 60);
+    const note = String(req.body?.note || '').slice(0, 300);
+    if (slug) {
+      const who = crypto.createHash('md5').update(`${req.ip}|mq`).digest('hex').slice(0, 12);
+      if (!reports.some((r) => r.id === slug && r.who === who)) {
+        reports.push({ id: slug, reason, note, at: Date.now(), who });
+        saveReports();
+        console.warn(`[report] ${slug} — ${reason}${note ? `: ${note}` : ''}`);
+        const rec = dynamicLinks.get(slug);
+        const distinct = new Set(reports.filter((r) => r.id === slug).map((r) => r.who)).size;
+        if (rec && !rec.disabled && distinct >= AUTO_DISABLE_REPORTS) {
+          rec.disabled = true;
+          saveLinksToFile();
+          console.warn(`[report] ${slug} switched off after ${distinct} reports`);
+        }
+      }
+    }
+    // Same answer whether or not the link exists, so this can't be used to probe slugs.
+    res.send(infoPage('Thank you', 'Your report was received. We will review the QR code.'));
+  });
+  app.get('/api/reports', requireAdmin, (req, res) => res.json({ reports: reports.slice(-200).reverse(), egress: appStats.egress || null }));
+  app.post('/api/reports/:id/restore', requireAdmin, (req, res) => {
+    const id = String(req.params.id || '').toLowerCase();
+    const rec = dynamicLinks.get(id);
+    reports = reports.filter((r) => r.id !== id);
+    saveReports();
+    if (rec) { rec.disabled = false; saveLinksToFile(); }
+    res.json({ success: true });
+  });
+
   // Legacy fallback for /r/:id redirects to clean /:id
   app.get('/r/:id', (req, res) => {
     return handleRedirect(req.params.id, req, res);
@@ -984,7 +1174,7 @@ async function startServer() {
       'api', 'videos', 'assets', 'r', 'public', 'dist', 'src', 
       'index', 'favicon', 'admin', 'login', 'logout', 'dashboard', 
       'app', 'makeqr', 'studio', 'health', 'auth', 'files',
-      'barcode', 'pricing', 'rewards', 'support', 'expired', 'home', 'choose-type', 'my-codes'
+      'barcode', 'pricing', 'rewards', 'support', 'expired', 'home', 'choose-type', 'my-codes', 'report', 'sw.js'
     ]);
  
     if (RESERVED_SLUGS.has(normalized)) {
@@ -1088,7 +1278,7 @@ async function startServer() {
     res.json(view);
   });
  
-  app.post('/api/dynamic', rateLimit(60), requireUser, (req, res) => {
+  app.post('/api/dynamic', rateLimit(60), requireUser, async (req, res) => {
     const { id, customSlug, oldId, title, targetUrl, contentType, expirationDate, expirationMessage, rules: incomingRules } = req.body;
     const callerUid: string | undefined = (req as any).user?.uid;
     if (!targetUrl) {
@@ -1102,6 +1292,26 @@ async function startServer() {
       linkId = `qr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     }
  
+    // Safety: refuse private/local/self-pointing destinations and (optionally) Google-flagged ones
+    {
+      const strict = !contentType || contentType === 'url';
+      const selfHost = String(req.hostname || '').toLowerCase();
+      const candidates: { u: string; lenient: boolean }[] = [{ u: String(targetUrl), lenient: !strict }];
+      if (incomingRules && typeof incomingRules === 'object') {
+        for (const k of ['iosUrl', 'androidUrl', 'abUrl', 'fallbackUrl']) if (typeof incomingRules[k] === 'string' && incomingRules[k].trim()) candidates.push({ u: incomingRules[k], lenient: false });
+        if (incomingRules.langUrls && typeof incomingRules.langUrls === 'object') {
+          for (const v of Object.values(incomingRules.langUrls)) if (typeof v === 'string' && v.trim()) candidates.push({ u: v, lenient: false });
+        }
+      }
+      for (const c of candidates) {
+        const problem = destinationProblem(c.u, selfHost, `/${linkId}`, c.lenient);
+        if (problem) return res.status(400).json({ error: problem });
+      }
+      if (await safeBrowsingFlagged(candidates.map((c) => c.u))) {
+        return res.status(400).json({ error: 'This link was flagged as unsafe by Google Safe Browsing and cannot be used.' });
+      }
+    }
+
     const existing = dynamicLinks.get(linkId);
     if (existing && oldId && oldId !== linkId) {
       return res.status(409).json({ error: `The custom link "${linkId}" is already taken.` });
@@ -1123,6 +1333,24 @@ async function startServer() {
       if ('androidUrl' in incomingRules) nextRules.androidUrl = clean(incomingRules.androidUrl);
       if ('activeFrom' in incomingRules) nextRules.activeFrom = clean(incomingRules.activeFrom);
       if ('activeUntil' in incomingRules) nextRules.activeUntil = clean(incomingRules.activeUntil);
+      if ('fallbackUrl' in incomingRules) nextRules.fallbackUrl = clean(incomingRules.fallbackUrl);
+      if ('abUrl' in incomingRules) nextRules.abUrl = clean(incomingRules.abUrl);
+      if ('abPercent' in incomingRules) {
+        const n = Math.round(Number(incomingRules.abPercent));
+        nextRules.abPercent = n >= 1 && n <= 99 ? n : undefined;
+      }
+      if ('langUrls' in incomingRules) {
+        const out: Record<string, string> = {};
+        const src = incomingRules.langUrls;
+        if (src && typeof src === 'object') {
+          for (const [k, v] of Object.entries(src)) {
+            const code = String(k).toLowerCase().replace(/[^a-z]/g, '').slice(0, 3);
+            const url = clean(v);
+            if (code && url && Object.keys(out).length < 8) out[code] = url;
+          }
+        }
+        nextRules.langUrls = Object.keys(out).length ? out : undefined;
+      }
       if ('maxScans' in incomingRules) {
         const n = Math.floor(Number(incomingRules.maxScans));
         nextRules.maxScans = n > 0 ? n : undefined;
@@ -1166,6 +1394,8 @@ async function startServer() {
       expirationMessage: expirationMessage !== undefined ? expirationMessage : (existing?.expirationMessage || undefined),
       ownerUid: existing?.ownerUid || callerUid,
       rules: nextRules,
+      disabled: existing?.disabled,
+      abStats: nextRules.abUrl && existing?.rules?.abUrl === nextRules.abUrl ? existing?.abStats : undefined,
       history: history.slice(0, 20),
       createdAt,
       updatedAt: Date.now(),
@@ -1454,6 +1684,35 @@ async function startServer() {
     res.json({ success: true, hasPassword: !!file.passwordHash, allowDownload: file.allowDownload !== false });
   });
  
+  // Delete a hosted file: record, bytes (local disk + Firestore chunks) and the short link that opens it.
+  app.delete('/api/files/:id', rateLimit(40), requireUser, async (req, res) => {
+    const key = normalizeServerKey(req.params.id).toLowerCase();
+    const file: any = publicFiles.get(req.params.id) || publicFiles.get(key) ||
+      Array.from(publicFiles.values()).find((f: any) => f.id.toLowerCase() === key || (f.customSlug || '').toLowerCase() === key);
+    if (!file) return res.json({ success: true, alreadyGone: true }); // deleting twice is fine
+    if (file.id === 'f_1788604068638_qhhkg') return res.status(403).json({ error: 'This sample file cannot be deleted.' });
+    const uid: string | undefined = (req as any).user?.uid;
+    if (file.ownerUid && uid && file.ownerUid !== uid) return res.status(403).json({ error: 'This file belongs to another account.' });
+
+    for (const [k, v] of Array.from(publicFiles.entries())) {
+      if (v === file || (v as any).id === file.id) publicFiles.delete(k);
+    }
+    try { fs.unlinkSync(path.join(UPLOADS_DIR, `${path.basename(String(file.id))}.bin`)); } catch { /* not on local disk */ }
+    if (CLOUD) {
+      try { await store.deleteBytes(file.id); } catch (e) { console.error('[files] could not delete stored bytes:', e); }
+    }
+    // The short link that points at this file would only show "not found" now
+    for (const slug of [file.customSlug, file.id]) {
+      const link = slug ? dynamicLinks.get(String(slug).toLowerCase()) : undefined;
+      if (link && String(link.targetUrl || '').includes('?file=') && (!link.ownerUid || !uid || link.ownerUid === uid)) {
+        dynamicLinks.delete(link.id);
+      }
+    }
+    saveLinksToFile();
+    savePublicFiles();
+    res.json({ success: true });
+  });
+
   app.post('/api/files', rateLimit(40), requireUser, async (req, res) => {
     const { id, name, type, size, url, previewUrl, title, description, transcript, author, honoree, occasion, customSlug, expirationDate, expirationMessage } = req.body;
     if (!id || !name || !url) {
@@ -2048,7 +2307,7 @@ Output ONLY raw JSON with no Markdown wrappers.`;
     } catch {}
 
     // Exclude static assets and system routes
-    const RESERVED_PREFIXES = ['api', 'health', 'public', 'assets', 'videos', 'node_modules', 'src', 'r', 'dist', '@vite', '@fs', '@id', 'favicon.ico'];
+    const RESERVED_PREFIXES = ['api', 'health', 'public', 'assets', 'videos', 'node_modules', 'src', 'r', 'dist', '@vite', '@fs', '@id', 'favicon.ico', 'report', 'sw.js'];
     if (RESERVED_PREFIXES.includes(lowerSlug) || RESERVED_PREFIXES.includes(decodedSlug)) {
       return next();
     }
@@ -2094,7 +2353,12 @@ Output ONLY raw JSON with no Markdown wrappers.`;
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (/[\\/]assets[\\/]/.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        else if (/\.html$|(^|[\\/])sw\.js$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+      },
+    }));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

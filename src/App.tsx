@@ -29,7 +29,6 @@ const PublicFileView = React.lazy(() => import('./components/PublicFileView').th
 const ExpiredNoticeView = React.lazy(() => import('./components/ExpiredNoticeView').then(m => ({ default: m.ExpiredNoticeView })));
 const TemplateModal = React.lazy(() => import('./components/TemplateModal').then(m => ({ default: m.TemplateModal })));
 const ScannerModal = React.lazy(() => import('./components/ScannerModal').then(m => ({ default: m.ScannerModal })));
-const HistoryDrawer = React.lazy(() => import('./components/HistoryDrawer').then(m => ({ default: m.HistoryDrawer })));
 const DownloadSuccessModal = React.lazy(() => import('./components/DownloadSuccessModal').then(m => ({ default: m.DownloadSuccessModal })));
 const AuthModal = React.lazy(() => import('./components/AuthModal').then(m => ({ default: m.AuthModal })));
 const BarcodePage = React.lazy(() => import('./components/BarcodePage').then(m => ({ default: m.BarcodePage })));
@@ -37,7 +36,8 @@ const PricingPage = React.lazy(() => import('./components/PricingPage').then(m =
 const SupportPage = React.lazy(() => import('./components/SupportPage').then(m => ({ default: m.SupportPage })));
 const RewardsPage = React.lazy(() => import('./components/RewardsPage').then(m => ({ default: m.RewardsPage })));
 import { AIChatModal, AIRoleId } from './components/AIChatModal';
-import { clearAllStoredFiles, deleteFileFromStore, getAllStoredFiles, saveFileToStore, getFileViewerUrl } from './utils/file-store';
+import { deleteFileFromStore, purgeLocalFile, flushPendingFileDeletes, getPendingFileDeletes, getAllStoredFiles, saveFileToStore, getFileViewerUrl } from './utils/file-store';
+import { loadSeen, saveSeen } from './utils/cloud-seen';
 import { 
   saveQRCodeToCloud, 
   deleteQRCodeFromCloud, 
@@ -392,7 +392,12 @@ function MainApp() {
 
   useEffect(() => {
     getAllStoredFiles().then((files) => {
-      setUserFiles(files);
+      const merged = [...userFilesRef.current];
+      const ids = new Set(merged.map((f) => f.id));
+      files.forEach((f) => { if (!ids.has(f.id) && !deletedFileIdsRef.current.has(f.id)) merged.push(f); });
+      merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      userFilesRef.current = merged;
+      setUserFiles(merged);
     }).catch(() => {});
   }, []);
 
@@ -411,7 +416,6 @@ function MainApp() {
 
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [mobileStudioTab, setMobileStudioTab] = useState<'edit' | 'preview'>('edit');
   const [wizardStep, setWizardStep] = useState<2 | 3 | 4>(2);
@@ -559,9 +563,14 @@ function MainApp() {
   // ---- Signing out removes the account's QRs and files from this device ----
   useEffect(() => {
     const onSignedOut = () => {
+      savedItemsRef.current = [];
+      userFilesRef.current = [];
       setSavedItems([]);
       setUserFiles([]);
       deletedIdsRef.current = new Set();
+      deletedFileIdsRef.current = new Set();
+      cloudIdsRef.current = new Set();
+      try { sessionStorage.removeItem('makeqr_deleted_ids'); } catch {}
       setConfig((c) => (c.file ? { ...c, file: undefined } : c));
       try {
         const p = window.location.pathname;
@@ -578,6 +587,10 @@ function MainApp() {
   // Always-current copy of the saved list (the save handler can be called twice before React re-renders)
   const savedItemsRef = React.useRef<SavedQR[]>(savedItems);
   savedItemsRef.current = savedItems;
+  const userFilesRef = React.useRef<FileData[]>(userFiles);
+  userFilesRef.current = userFiles;
+  const deletedFileIdsRef = React.useRef<Set<string>>(new Set());
+  const cloudIdsRef = React.useRef<Set<string>>(new Set()); // QR ids the cloud has right now
 
   // Normalised view of a QR's config. Firestore stores a slimmed-down copy (file bytes dropped,
   // '' for empty slug, truncated logo), so compare only the parts that survive that round-trip.
@@ -630,57 +643,91 @@ function MainApp() {
     } catch {}
   }, []);
 
-  // Firebase Cloud Sync Listener when user is authenticated
+  // Firebase Cloud Sync Listener when user is authenticated.
+  // Rules: the cloud copy wins; a QR the cloud has never had is uploaded; a QR the cloud HAD and no
+  // longer has was deleted on another device, so it is removed here instead of being uploaded again.
   useEffect(() => {
     if (!user) return;
+    const uid = user.uid;
+    const seenQR = loadSeen('qr', uid);
+    const seenFiles = loadSeen('file', uid);
+    cloudIdsRef.current = new Set();
 
-    flushPendingDeletes(user.uid).catch(() => {});
-    // Listen to real-time cloud items
-    const unsubscribe = subscribeToUserQRCodes(user.uid, (cloudItems) => {
-      // Exclude any IDs deleted in this session
-      const pendingDel = new Set(getPendingDeletes(user.uid));
-      const validCloudItems = cloudItems.filter((c) => !deletedIdsRef.current.has(c.id) && !pendingDel.has(c.id));
+    const uploadMissing = () => {
+      const inCloud = cloudIdsRef.current;
+      savedItemsRef.current
+        .filter((i) => !inCloud.has(i.id) && !seenQR.has(i.id) && !deletedIdsRef.current.has(i.id))
+        .forEach((i) => saveQRCodeToCloud(i, uid).catch((err) => console.warn('Syncing local QR to cloud error:', err)));
+    };
+    const retryPending = () => {
+      flushPendingDeletes(uid).catch(() => {});
+      flushPendingFileDeletes(uid).catch(() => {});
+      uploadMissing();
+    };
+    flushPendingDeletes(uid).catch(() => {});
+    flushPendingFileDeletes(uid).catch(() => {});
 
-      setSavedItems((prevLocal) => {
-        const filteredLocal = prevLocal.filter((p) => !deletedIdsRef.current.has(p.id));
-        const cloudIds = new Set(validCloudItems.map((c) => c.id));
-        const unsyncedLocal = filteredLocal.filter((p) => !cloudIds.has(p.id));
+    // Real-time QR codes
+    const unsubscribe = subscribeToUserQRCodes(uid, (cloudItems, meta) => {
+      const fromCache = !!meta?.fromCache; // a cached snapshot can be partial: never treat it as "deleted"
+      const pendingDel = new Set(getPendingDeletes(uid));
+      const valid = cloudItems.filter((c) => !deletedIdsRef.current.has(c.id) && !pendingDel.has(c.id));
+      const cloudIds = new Set(valid.map((c) => c.id));
+      cloudIdsRef.current = new Set(cloudItems.map((c) => c.id));
+      cloudItems.forEach((c) => seenQR.add(c.id));
+      if (!fromCache) saveSeen('qr', uid, seenQR);
 
-        // Auto-save any local QRs that aren't in the cloud yet and NOT deleted
-        if (unsyncedLocal.length > 0) {
-          unsyncedLocal.forEach((item) => {
-            if (!deletedIdsRef.current.has(item.id)) {
-              saveQRCodeToCloud(item, user.uid).catch((err) => {
-                console.warn('Syncing local QR to cloud error:', err);
-              });
-            }
-          });
-        }
-
-        const { kept, removed } = dedupeSaved([...validCloudItems, ...unsyncedLocal]);
-        // Remove leftover duplicate copies from the cloud so they don't come back
-        removed.forEach((dup) => {
-          if (kept.some((k) => k.id === dup.id)) return; // same id = same doc, nothing to delete
-          deletedIdsRef.current.add(dup.id);
-          deleteQRCodeFromCloud(dup.id, user.uid).catch(() => {});
-        });
-        return kept;
+      const keptLocal = savedItemsRef.current.filter((p) => {
+        if (deletedIdsRef.current.has(p.id) || cloudIds.has(p.id)) return false;
+        if (seenQR.has(p.id)) return fromCache; // was in the cloud, now gone: deleted elsewhere
+        return true; // never reached the cloud yet
       });
+
+      const { kept, removed } = dedupeSaved([...valid, ...keptLocal]);
+      // Remove leftover duplicate copies from the cloud so they don't come back
+      removed.forEach((dup) => {
+        if (kept.some((k) => k.id === dup.id)) return; // same id = same doc, nothing to delete
+        deletedIdsRef.current.add(dup.id);
+        deleteQRCodeFromCloud(dup.id, uid).catch(() => {});
+      });
+      // Upload what the cloud has never had (once, outside any state updater)
+      kept.filter((k) => !cloudIds.has(k.id) && !seenQR.has(k.id))
+        .forEach((k) => saveQRCodeToCloud(k, uid).catch((err) => console.warn('Syncing local QR to cloud error:', err)));
+
+      savedItemsRef.current = kept;
+      setSavedItems(kept);
     });
 
-    // Listen to real-time user files stored in Firestore
-    const unsubFiles = subscribeToUserFiles(user.uid, (cloudFiles) => {
-      setUserFiles((prevLocal) => {
-        const cloudIds = new Set(cloudFiles.map((f) => f.id));
-        const unsyncedLocal = prevLocal.filter((p) => !cloudIds.has(p.id) && !(p.customSlug && p.id === p.customSlug));
-        const seen = new Set<string>();
-        return [...cloudFiles, ...unsyncedLocal].filter((f) => (seen.has(f.id) ? false : (seen.add(f.id), true)));
-      });
+    // Real-time uploaded files
+    const unsubFiles = subscribeToUserFiles(uid, (cloudFiles, meta) => {
+      const fromCache = !!meta?.fromCache;
+      const pending = new Set(getPendingFileDeletes());
+      const valid = cloudFiles.filter((f) => !deletedFileIdsRef.current.has(f.id) && !pending.has(f.id));
+      const cloudIds = new Set(valid.map((f) => f.id));
+      cloudFiles.forEach((f) => seenFiles.add(f.id));
+      if (!fromCache) saveSeen('file', uid, seenFiles);
+
+      const local = userFilesRef.current.filter(
+        (p) => !cloudIds.has(p.id) && !(p.customSlug && p.id === p.customSlug) && !deletedFileIdsRef.current.has(p.id)
+      );
+      // Seen in the cloud before but gone now = deleted on another device: clean it off this one too
+      const gone = fromCache ? [] : local.filter((p) => seenFiles.has(p.id));
+      gone.forEach((p) => purgeLocalFile(p.id).catch(() => {}));
+      const seenIds = new Set<string>();
+      const merged = [...valid, ...local.filter((p) => !gone.includes(p))].filter((f) => (seenIds.has(f.id) ? false : (seenIds.add(f.id), true)));
+      userFilesRef.current = merged;
+      setUserFiles(merged);
     });
+
+    // Retry anything that did not make it (offline, flaky connection) when back online and every minute
+    window.addEventListener('online', retryPending);
+    const timer = window.setInterval(retryPending, 60_000);
 
     return () => {
       unsubscribe();
       unsubFiles();
+      window.removeEventListener('online', retryPending);
+      window.clearInterval(timer);
     };
   }, [user]);
 
@@ -867,13 +914,13 @@ function MainApp() {
   };
 
   const handleUpdateMeta = (id: string, meta: { folder?: string; tags: string[] }) => {
-    let updated: SavedQR | null = null;
-    setSavedItems((prev) => prev.map((i) => {
-      if (i.id !== id) return i;
-      updated = { ...i, folder: meta.folder, tags: meta.tags, config: { ...i.config, folder: meta.folder, tags: meta.tags } };
-      return updated;
-    }));
-    setTimeout(() => { if (updated) saveQRCodeToCloud(updated, user?.uid).catch(() => {}); }, 0);
+    const current = savedItemsRef.current.find((i) => i.id === id);
+    if (!current) return;
+    const updated: SavedQR = { ...current, folder: meta.folder, tags: meta.tags, config: { ...current.config, folder: meta.folder, tags: meta.tags } };
+    const next = savedItemsRef.current.map((i) => (i.id === id ? updated : i));
+    savedItemsRef.current = next;
+    setSavedItems(next);
+    saveQRCodeToCloud(updated, user?.uid).catch(() => {});
   };
 
   const [isSavingQR, setIsSavingQR] = useState(false);
@@ -987,8 +1034,10 @@ function MainApp() {
       sessionStorage.setItem('makeqr_deleted_ids', JSON.stringify(Array.from(deletedIdsRef.current)));
     } catch {}
 
-    // 2. Remove immediately from local state
-    setSavedItems((prev) => prev.filter((i) => i.id !== id));
+    // 2. Remove immediately from local state (ref first, so a save right after can't revive it)
+    const remaining = savedItemsRef.current.filter((i) => i.id !== id);
+    savedItemsRef.current = remaining;
+    setSavedItems(remaining);
 
     // 3. Purge from all persistent localStorage keys
     const storageKeys = [STORAGE_KEY, LEGACY_STORAGE_KEY, 'makeqr_saved_codes'];
@@ -1005,12 +1054,7 @@ function MainApp() {
       } catch {}
     }
 
-    // 4. Delete local file from IndexedDB
-    try {
-      await deleteFileFromStore(id);
-    } catch {}
-
-    // 5. Delete from Firestore cloud collections (root & subcollection)
+    // 4. Delete from Firestore cloud collections (retried automatically until the cloud confirms)
     try {
       await deleteQRCodeFromCloud(id, user?.uid);
     } catch (err) {
@@ -1019,12 +1063,17 @@ function MainApp() {
   };
 
   const handleDeleteUserFile = async (fileId: string) => {
+    // Hide it right away, and keep it hidden even if a cloud update arrives before the delete finishes
+    deletedFileIdsRef.current.add(fileId);
+    const next = userFilesRef.current.filter((f) => f.id !== fileId);
+    userFilesRef.current = next;
+    setUserFiles(next);
     try {
+      // Removes it from this device, the server (so its QR stops opening it) and the cloud; retried if offline
       await deleteFileFromStore(fileId, user?.uid);
     } catch (e) {
       console.warn('Error deleting file from store/Firestore:', e);
     }
-    setUserFiles((prev) => prev.filter((f) => f.id !== fileId));
   };
 
   const handleSelectFileAsQR = (file: FileData) => {
@@ -1045,40 +1094,15 @@ function MainApp() {
     setCurrentView('studio');
   };
 
-  const handleClearAll = async () => {
-    if (window.confirm('Are you sure you want to reset all data and remove all saved items?')) {
-      const itemsToDelete = [...savedItems];
-      setSavedItems([]);
-      setConfig(DEFAULT_CONFIG);
-
-      // Clear local IndexedDB files and cache
-      await clearAllStoredFiles();
-
-      // Reset server links and uploaded files
-      try {
-        await fetch('/api/reset-data', { method: 'POST' });
-      } catch (err) {
-        console.error('Failed to notify server of data reset:', err);
-      }
-
-      if (user) {
-        try {
-          await Promise.all(itemsToDelete.map((item) => deleteQRCodeFromCloud(item.id, user.uid)));
-        } catch (err) {
-          console.error('Failed to clear cloud items:', err);
-        }
-      }
-    }
-  };
-
   const handleSyncLocalToCloud = useCallback(async () => {
-    if (!user || savedItems.length === 0) return;
+    const items = savedItemsRef.current.filter((i) => !deletedIdsRef.current.has(i.id));
+    if (!user || items.length === 0) return;
     try {
-      await Promise.all(savedItems.map((item) => saveQRCodeToCloud(item, user.uid)));
+      await Promise.all(items.map((item) => saveQRCodeToCloud(item, user.uid)));
     } catch (err) {
       console.error('Failed to bulk sync items to cloud:', err);
     }
-  }, [user, savedItems]);
+  }, [user]);
 
   const handleApplyTemplate = (partialConfig: Partial<QRConfig>) => {
     setConfig((prev) => ({
@@ -1179,7 +1203,6 @@ function MainApp() {
         onNavigateView={navigateTo}
         onStartNew={handleStartNew}
         onOpenTemplates={() => setIsTemplatesOpen(true)}
-        onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenScanner={() => setIsScannerOpen(true)}
         onQuickExport={() => {
           if (currentView !== 'studio') {
@@ -1209,7 +1232,7 @@ function MainApp() {
             onSelectType={handleSelectType}
             onOpenTemplates={() => setIsTemplatesOpen(true)}
             onOpenScanner={() => setIsScannerOpen(true)}
-            onOpenHistory={() => setIsHistoryOpen(true)}
+            onOpenMyCodes={() => navigateTo('my-codes')}
             onLoadItem={handleLoadItem}
             savedItems={savedItems}
             currentConfig={config}
@@ -1724,20 +1747,6 @@ function MainApp() {
             isOpen={isScannerOpen}
             onClose={() => setIsScannerOpen(false)}
             onLoadDecodedToEditor={handleLoadScannedData}
-          />
-        </React.Suspense>
-      )}
-
-      {isHistoryOpen && (
-        <React.Suspense fallback={null}>
-          <HistoryDrawer
-            isOpen={isHistoryOpen}
-            onClose={() => setIsHistoryOpen(false)}
-            savedItems={savedItems}
-            onLoadItem={handleLoadItem}
-            onDeleteItem={handleDeleteItem}
-            onClearAll={handleClearAll}
-            onSyncLocalToCloud={user ? handleSyncLocalToCloud : undefined}
           />
         </React.Suspense>
       )}
