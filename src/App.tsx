@@ -49,6 +49,7 @@ import {
 } from './lib/firebase';
 import confetti from 'canvas-confetti';
 import { exportAllSavedQRsZip } from './utils/export-zip';
+import { ShopProvider } from './context/ShopContext';
 import { 
   Sparkles, 
   Printer, 
@@ -1818,10 +1819,12 @@ export default function App() {
   return (
     <AuthProvider>
       <CoinsProvider>
-        <MainApp />
-        <CoinRewardToast />
-        <TierCelebration />
-        <ReferralPrompt />
+        <ShopProvider>
+          <MainApp />
+          <CoinRewardToast />
+          <TierCelebration />
+          <ReferralPrompt />
+        </ShopProvider>
       </CoinsProvider>
     </AuthProvider>
   );

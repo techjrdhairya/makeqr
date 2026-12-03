@@ -69,7 +69,8 @@ export const AIBrandStylist: React.FC<AIBrandStylistProps> = ({ config, onApplyA
       });
 
       if (!res.ok) {
-        throw new Error('AI stylist service temporarily unavailable');
+        const j = await res.json().catch(() => ({}));
+        throw new Error(res.status === 402 && j.error ? j.error : 'AI stylist service temporarily unavailable');
       }
 
       const data = await res.json();

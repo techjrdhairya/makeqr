@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Sparkles, Check, Lock, Zap, Gift, ShieldCheck, Layers, QrCode, ArrowLeft, Users, LogIn,
 } from 'lucide-react';
+import { ShopPanel } from './ShopPanel';
 import { useCoins, PREMIUM_FEATURES, PremiumFeatureDef } from '../context/CoinsContext';
 import { useAuth } from '../context/AuthContext';
 import { ReferralPanel } from './ReferralPanel';
@@ -125,6 +126,8 @@ export const RewardsPage: React.FC<Props> = ({ onBack }) => {
               ))}
             </div>
           </section>
+
+          <ShopPanel />
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"><Layers className="h-3.5 w-3.5 text-indigo-500" /> Premium features</h2>

@@ -110,3 +110,10 @@ export const EXCLUSIVE_DESIGNS: ExclusiveDesign[] = [
   d('shogun-imperial', 'Imperial Gold', 'shogun', '#713f12', '#a16207', '#fef9c3', '#713f12', '#a16207', { dotType: 'extra-rounded', cornerSquareType: 'extra-rounded', cornerDotType: 'dot' }, { frameColor: '#713f12', textColor: '#fef9c3', badgeColor: '#713f12' }),
   d('shogun-sakura', 'Sakura Ink', 'shogun', '#9d174d', '#be123c', '#fff1f2', '#831843', '#be123c', { dotType: 'dots', cornerSquareType: 'extra-rounded', cornerDotType: 'dot' }, { frameColor: '#831843', textColor: '#fff1f2', badgeColor: '#831843' }),
 ];
+
+/** Prestige: one star for every 2,000 lifetime QRoins beyond Shogun VIP (first star at 4,000), max 10. Each star = 2% off the QRoin Shop. */
+export const getPrestige = (lifetime: number): { stars: number; discount: number; toNext: number } => {
+  const stars = lifetime >= 4000 ? Math.min(10, Math.floor(lifetime / 2000) - 1) : 0;
+  const nextAt = stars >= 10 ? 0 : (stars === 0 ? 4000 : (stars + 2) * 2000);
+  return { stars, discount: Math.min(20, stars * 2), toNext: Math.max(0, nextAt - lifetime) };
+};

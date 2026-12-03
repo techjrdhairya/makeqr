@@ -5,6 +5,8 @@ import { useCoins } from '../context/CoinsContext';
 import { EXCLUSIVE_DESIGNS, TIERS, ExclusiveDesign, getTierIndex } from '../utils/tiers';
 import { DesignSwatch } from './DesignSwatch';
 import { TierBadge } from './TierBadge';
+import { useShop } from '../context/ShopContext';
+import { SEASONAL_PACKS } from '../utils/shop';
 
 interface Props {
   config: QRConfig;
@@ -15,6 +17,7 @@ interface Props {
 export const ExclusiveDesigns: React.FC<Props> = ({ config, onChange }) => {
   const { tier, lifetimeCoins, openCoinsModal } = useCoins();
   const myIdx = getTierIndex(lifetimeCoins);
+  const { shop } = useShop();
 
   const apply = (d: ExclusiveDesign) => {
     onChange({
@@ -58,6 +61,32 @@ export const ExclusiveDesigns: React.FC<Props> = ({ config, onChange }) => {
                       <DesignSwatch design={d} size={76} />
                       {!unlocked && <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-900/35"><Lock className="h-5 w-5 text-white" /></span>}
                       {on && <span className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-white shadow"><Check className="h-3 w-3" /></span>}
+                    </div>
+                    <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100">{d.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+      {SEASONAL_PACKS.map((p) => {
+        const own = !!shop?.owned.includes(p.id);
+        return (
+          <section key={p.id}>
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{p.emoji} {p.name}</span>
+              {!own && <button type="button" onClick={() => openCoinsModal()} className="flex items-center gap-1 text-[11px] font-semibold text-amber-600 hover:underline cursor-pointer"><Lock className="h-3 w-3" /> Get it in the QRoin Shop</button>}
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {p.designs.map((d) => {
+                const on = activeId === d.id || (config.colors.fgColor1 === d.colors.fgColor1 && config.colors.fgColor2 === d.colors.fgColor2 && config.colors.bgColor === d.colors.bgColor);
+                return (
+                  <button key={d.id} type="button" onClick={() => (own ? apply(d) : openCoinsModal())}
+                    className={`relative flex flex-col items-center gap-2 rounded-2xl border p-3 text-center cursor-pointer ${on && own ? 'border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-950/30' : 'border-slate-200 bg-white hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:bg-slate-800/70'}`}>
+                    <div className={`relative ${own ? '' : 'opacity-60 saturate-50'}`}>
+                      <DesignSwatch design={d} size={76} />
+                      {!own && <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-900/35"><Lock className="h-5 w-5 text-white" /></span>}
                     </div>
                     <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100">{d.name}</span>
                   </button>

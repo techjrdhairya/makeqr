@@ -251,7 +251,9 @@ How can I help you today? Ask a question below or pick a quick suggestion!`,
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.error || 'Failed to fetch AI response');
+        const e: any = new Error(data.error || 'Failed to fetch AI response');
+        e.noKeyHint = res.status === 402; // out of AI credits: not a configuration problem
+        throw e;
       }
 
       const modelMsg: ChatMessage = {
@@ -271,7 +273,7 @@ How can I help you today? Ask a question below or pick a quick suggestion!`,
       const errorMsg: ChatMessage = {
         id: `err-${Date.now()}`,
         role: 'model',
-        content: `**Request Notice**: ${err.message || 'Unable to complete AI request.'}\n\nPlease verify that your Gemini API key is configured in the environment.`,
+        content: `**Request Notice**: ${err.message || 'Unable to complete AI request.'}${err.noKeyHint ? '' : '\n\nPlease verify that your Gemini API key is configured in the environment.'}`,
         timestamp: Date.now(),
         isError: true,
       };

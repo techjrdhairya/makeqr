@@ -123,9 +123,11 @@ export const PagePublicView: React.FC<{ pageId: string; onCreateNewQR: () => voi
             </div>
           )}
 
-          <button type="button" onClick={onCreateNewQR} className={`mx-auto mt-8 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${muted}`}>
-            <QrCode className="h-3.5 w-3.5" /> Made with MakeQR
-          </button>
+          {!(page as any).noBranding && (
+            <button type="button" onClick={onCreateNewQR} className={`mx-auto mt-8 flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${muted}`}>
+              <QrCode className="h-3.5 w-3.5" /> Made with MakeQR
+            </button>
+          )}
         </div>
       </div>
 

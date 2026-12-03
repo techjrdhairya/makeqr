@@ -427,6 +427,28 @@ const requireUser: express.RequestHandler = async (req, res, next) => {
   (req as any).user = u;
   next();
 };
+// AI metering: signed-in members spend their free daily uses, then purchased AI credits (QRoin Shop).
+// Guests get a small per-IP daily allowance, then are asked to sign in.
+const guestAi = new Map<string, { d: string; n: number }>();
+const GUEST_AI_PER_DAY = 10;
+const meterAi: express.RequestHandler = async (req, res, next) => {
+  if (!CLOUD) return next();
+  try {
+    const u = await store.verifyToken(req.headers.authorization);
+    if (u) {
+      const r = await store.consumeAi(u.uid);
+      if (!r.ok) return res.status(402).json({ code: 'out-of-credits', error: 'You have used today\'s free AI requests. Get AI credits in Rewards → Shop, or try again tomorrow.' });
+    } else {
+      const day = new Date().toISOString().slice(0, 10);
+      const g = guestAi.get(req.ip || '');
+      const cur = g && g.d === day ? g : { d: day, n: 0 };
+      if (cur.n >= GUEST_AI_PER_DAY) return res.status(402).json({ code: 'sign-in-required', error: 'Free AI limit reached. Sign in to keep using AI, with more free requests every day.' });
+      cur.n++; guestAi.set(req.ip || '', cur);
+      if (guestAi.size > 5000) guestAi.clear();
+    }
+  } catch (e) { console.error('[ai-meter] failed open:', e); }
+  next();
+};
 const requireAdmin: express.RequestHandler = async (req, res, next) => {
   if (!CLOUD) return next();
   const u = await store.verifyToken(req.headers.authorization);
@@ -1855,14 +1877,62 @@ async function startServer() {
     } catch (e) { console.error('referral redeem failed:', e); res.status(500).json({ error: 'Could not apply the code. Please try again.' }); }
   });
 
+  // --- QRoin Shop API (server-authoritative spending, gifting, leaderboard) ---
+  const shopUser = async (req: express.Request, res: express.Response) => {
+    if (!CLOUD) { res.json({ enabled: false }); return null; }
+    const u = await store.verifyToken(req.headers.authorization);
+    if (!u) { res.status(401).json({ error: 'Please sign in first.' }); return null; }
+    return u;
+  };
+  const shopFail = (res: express.Response, e: any, what: string) => {
+    if (String(e?.message) === 'no-profile') return res.status(409).json({ error: 'Your account is still being set up. Try again in a few seconds.' });
+    console.error(`shop ${what} failed:`, e); return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  };
+  app.get('/api/shop', rateLimit(60), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try { res.json(await store.getShopState(u.uid)); } catch (e) { shopFail(res, e, 'state'); }
+  });
+  app.post('/api/shop/buy', rateLimit(20), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.buyShopItem(u.uid, String(req.body?.itemId || ''));
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, newCoins: r.newCoins, itemName: r.itemName, shop: await store.getShopState(u.uid) });
+    } catch (e) { shopFail(res, e, 'buy'); }
+  });
+  app.post('/api/shop/flair', rateLimit(30), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.setFlair(u.uid, req.body?.flair ? String(req.body.flair) : null);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, shop: await store.getShopState(u.uid) });
+    } catch (e) { shopFail(res, e, 'flair'); }
+  });
+  app.post('/api/shop/gift', rateLimit(10), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.giftCoins(u.uid, String(req.body?.code || ''), req.body?.amount);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, newCoins: r.newCoins, toName: r.toName, amount: r.amount, shop: await store.getShopState(u.uid) });
+    } catch (e) { shopFail(res, e, 'gift'); }
+  });
+  app.get('/api/shop/leaderboard', rateLimit(30), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try { res.json(await store.getLeaderboard(u.uid)); } catch (e) { shopFail(res, e, 'leaderboard'); }
+  });
+  app.post('/api/shop/leaderboard/optin', rateLimit(20), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try { await store.setLeaderboardOptIn(u.uid, req.body?.on === true); res.json({ success: true, shop: await store.getShopState(u.uid) }); } catch (e) { shopFail(res, e, 'optin'); }
+  });
+
   // --- Hosted pages API ---
-  app.get('/api/pages/:id', rateLimit(120), (req, res) => {
+  app.get('/api/pages/:id', rateLimit(120), async (req, res) => {
     const id = String(req.params.id || '').toLowerCase();
     const pg = hostedPages.get(id);
     if (!pg) return res.status(404).json({ error: 'Page not found' });
     if (req.query.v === '1') recordScan(`p-${id}`, req);
     const { ownerUid: _o, ...pub } = pg;
-    res.json(pub);
+    res.json({ ...pub, noBranding: await store.hasNoBranding(pg.ownerUid) });
   });
 
   app.post('/api/pages', rateLimit(30), requireUser, (req, res) => {
@@ -1939,7 +2009,7 @@ async function startServer() {
   });
 
   // --- Gemini AI Brand & Style Suggestion API ---
-  app.post('/api/ai/brand-suggest', rateLimit(20), async (req, res) => {
+  app.post('/api/ai/brand-suggest', rateLimit(20), meterAi, async (req, res) => {
     const brandName = req.body.brandName || req.body.prompt || '';
     const industry = req.body.industry || '';
     const vibe = req.body.vibe || '';
@@ -2109,7 +2179,7 @@ Output ONLY raw JSON with no Markdown wrappers.`;
   });
 
   // --- Multi-turn Gemini AI Chatbot API with Maps Grounding ---
-  app.post('/api/ai/chat', rateLimit(20), async (req, res) => {
+  app.post('/api/ai/chat', rateLimit(20), meterAi, async (req, res) => {
     try {
       const { messages = [], roleId = 'consultant', userLocation, customSystemInstruction } = req.body;
 

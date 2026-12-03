@@ -348,3 +348,223 @@ export async function redeemReferral(uid: string, raw: string): Promise<RedeemRe
     return { ok: true, newCoins: base + REFERRAL_BONUS, bonus: REFERRAL_BONUS, referrerName };
   });
 }
+
+
+/* ====================================================================================
+ * QRoin Shop — recurring coin sinks, cosmetics, gifting and the monthly leaderboard.
+ * Everything that spends or moves coins runs here in Firestore transactions (server-
+ * authoritative), so the browser can't forge balances, credits or purchases.
+ *   srv_shop/{uid}   aiCredits, aiDay/aiUsed, noBrandingUntil, owned[], flair, lbOptIn, monthBase, giftDay/giftSent
+ *   srv_gifts/{id}   gift log
+ * ================================================================================== */
+export type ShopItem = { id: string; kind: 'ai' | 'branding' | 'flair' | 'pack'; name: string; cost: number; credits?: number; days?: number; emoji?: string; blurb?: string };
+
+export const SHOP_ITEMS: ShopItem[] = [
+  { id: 'ai-10', kind: 'ai', name: '10 AI credits', cost: 8, credits: 10, blurb: 'For the AI Brand Stylist and AI chat once your free daily uses are gone.' },
+  { id: 'ai-30', kind: 'ai', name: '30 AI credits', cost: 20, credits: 30, blurb: 'Best for regular use.' },
+  { id: 'ai-100', kind: 'ai', name: '100 AI credits', cost: 60, credits: 100, blurb: 'Stock up and forget about limits.' },
+  { id: 'brand-7', kind: 'branding', name: 'No branding · 7 days', cost: 20, days: 7, blurb: 'Hides “Made with MakeQR” on all your hosted pages.' },
+  { id: 'brand-30', kind: 'branding', name: 'No branding · 30 days', cost: 60, days: 30, blurb: 'A full month of clean, white-label pages.' },
+  { id: 'flair-fire', kind: 'flair', name: 'Fire', cost: 15, emoji: '🔥' },
+  { id: 'flair-star', kind: 'flair', name: 'Star', cost: 15, emoji: '⭐' },
+  { id: 'flair-rocket', kind: 'flair', name: 'Rocket', cost: 25, emoji: '🚀' },
+  { id: 'flair-ninja', kind: 'flair', name: 'Ninja', cost: 40, emoji: '🥷' },
+  { id: 'flair-crown', kind: 'flair', name: 'Crown', cost: 40, emoji: '👑' },
+  { id: 'pack-diwali', kind: 'pack', name: 'Diwali Lights', cost: 40, blurb: '4 festive designs in gold, saffron and magenta.' },
+  { id: 'pack-holi', kind: 'pack', name: 'Holi Colours', cost: 40, blurb: '4 vibrant, multi-colour designs.' },
+  { id: 'pack-winter', kind: 'pack', name: 'Winter Frost', cost: 40, blurb: '4 icy blue and silver designs.' },
+  { id: 'pack-summer', kind: 'pack', name: 'Summer Splash', cost: 40, blurb: '4 bright tropical designs.' },
+];
+
+const GIFT_MIN = 5, GIFT_MAX = 100, GIFT_DAILY_CAP = 100, GIFT_MIN_ACCOUNT_DAYS = 7;
+const FREE_AI_PER_DAY = [10, 15, 25, -1]; // bronze, gold, premium, shogun (-1 = unlimited)
+const TIER_MINS = [0, 250, 750, 2000];
+
+const num = (v: unknown, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d);
+const needDb = (): Firestore => { if (!db) throw new Error('cloud-disabled'); return db; };
+const monthKey = () => new Date().toISOString().slice(0, 7);
+const dayKey = () => new Date().toISOString().slice(0, 10);
+const tierIdx = (lifetime: number) => { let i = 0; TIER_MINS.forEach((m, k) => { if (lifetime >= m) i = k; }); return i; };
+/** One prestige star for every 2,000 lifetime QRoins beyond Shogun VIP (first star at 4,000). Max 10. */
+export const prestigeStars = (lifetime: number) => (lifetime >= 4000 ? Math.min(10, Math.floor(lifetime / 2000) - 1) : 0);
+const discountPct = (lifetime: number) => Math.min(20, prestigeStars(lifetime) * 2);
+const priceFor = (item: ShopItem, lifetime: number) => Math.max(1, Math.ceil(item.cost * (100 - discountPct(lifetime)) / 100));
+const shortName = (dn: unknown) => {
+  const parts = String(dn || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'Member';
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+};
+const aiAllowance = (lifetime: number) => FREE_AI_PER_DAY[tierIdx(lifetime)];
+
+type ShopErr = { ok: false; status: number; error: string };
+
+export async function getShopState(uid: string) {
+  const database = needDb();
+  const sRef = database.collection('srv_shop').doc(uid);
+  const [u, s] = await Promise.all([database.collection('users').doc(uid).get(), sRef.get()]);
+  if (!u.exists) throw new Error('no-profile');
+  const ud = u.data()!;
+  const sd: Record<string, any> = s.data() || {};
+  const coins = num(ud.coins, 50);
+  const lifetime = num(ud.lifetimeCoins, coins);
+  const month = monthKey();
+  if (sd.monthBase?.month !== month) { // baseline for "earned this month"
+    sd.monthBase = { month, lifetime };
+    await sRef.set({ monthBase: sd.monthBase }, { merge: true });
+  }
+  const allowance = aiAllowance(lifetime);
+  const used = sd.aiDay === dayKey() ? num(sd.aiUsed) : 0;
+  const gifts: { from: string; amount: number; at: number }[] = [];
+  try {
+    const snap = await database.collection('srv_gifts').where('toUid', '==', uid).limit(50).get();
+    snap.docs.forEach((d) => { const g = d.data(); gifts.push({ from: String(g.fromName || 'A friend'), amount: num(g.amount), at: num(g.at) }); });
+    gifts.sort((a, b) => b.at - a.at);
+  } catch (e) { console.warn('[shop] gifts list failed:', e); }
+  const giftsSentToday = sd.giftDay === dayKey() ? num(sd.giftSent) : 0;
+  const stars = prestigeStars(lifetime);
+  return {
+    enabled: true,
+    coins, lifetime,
+    stars, discount: discountPct(lifetime),
+    items: SHOP_ITEMS.map((i) => ({ ...i, price: priceFor(i, lifetime) })),
+    ai: { credits: num(sd.aiCredits), allowance, usedToday: used, freeLeft: allowance < 0 ? -1 : Math.max(0, allowance - used) },
+    noBrandingUntil: num(sd.noBrandingUntil),
+    owned: Array.isArray(sd.owned) ? (sd.owned as string[]) : [],
+    flair: (sd.flair as string) || null,
+    lbOptIn: Boolean(sd.lbOptIn),
+    gifts: gifts.slice(0, 10),
+    giftLimits: { min: GIFT_MIN, max: GIFT_MAX, dailyLeft: Math.max(0, GIFT_DAILY_CAP - giftsSentToday), minAccountDays: GIFT_MIN_ACCOUNT_DAYS },
+  };
+}
+
+export async function buyShopItem(uid: string, itemId: string): Promise<ShopErr | { ok: true; newCoins: number; itemName: string }> {
+  const database = needDb();
+  const item = SHOP_ITEMS.find((i) => i.id === itemId);
+  if (!item) return { ok: false, status: 404, error: 'That item does not exist.' };
+  const uRef = database.collection('users').doc(uid);
+  const sRef = database.collection('srv_shop').doc(uid);
+  return database.runTransaction(async (t): Promise<ShopErr | { ok: true; newCoins: number; itemName: string }> => {
+    const [u, s] = await Promise.all([t.get(uRef), t.get(sRef)]);
+    if (!u.exists) return { ok: false, status: 409, error: 'Your account is still being set up. Try again in a few seconds.' };
+    const ud = u.data()!; const sd: Record<string, any> = s.data() || {};
+    const coins = num(ud.coins, 50);
+    const price = priceFor(item, num(ud.lifetimeCoins, coins));
+    if (coins < price) return { ok: false, status: 402, error: `You need ${price - coins} more QRoins.` };
+    const owned: string[] = Array.isArray(sd.owned) ? sd.owned : [];
+    const patch: Record<string, any> = {};
+    if (item.kind === 'ai') patch.aiCredits = FieldValue.increment(item.credits || 0);
+    else if (item.kind === 'branding') patch.noBrandingUntil = Math.max(Date.now(), num(sd.noBrandingUntil)) + (item.days || 0) * 86400_000;
+    else {
+      if (owned.includes(item.id)) return { ok: false, status: 409, error: 'You already own this.' };
+      patch.owned = FieldValue.arrayUnion(item.id);
+      if (item.kind === 'flair') patch.flair = item.id;
+    }
+    t.set(sRef, patch, { merge: true });
+    t.update(uRef, { coins: FieldValue.increment(-price), updatedAt: new Date().toISOString() });
+    if (item.kind === 'branding') brandingCache.delete(uid);
+    return { ok: true, newCoins: coins - price, itemName: item.name };
+  });
+}
+
+export async function setFlair(uid: string, flairId: string | null): Promise<ShopErr | { ok: true }> {
+  const database = needDb();
+  const sRef = database.collection('srv_shop').doc(uid);
+  if (flairId) {
+    const sd = (await sRef.get()).data() || {};
+    if (!SHOP_ITEMS.some((i) => i.id === flairId && i.kind === 'flair') || !(sd.owned || []).includes(flairId)) {
+      return { ok: false, status: 403, error: 'You do not own that flair.' };
+    }
+  }
+  await sRef.set({ flair: flairId }, { merge: true });
+  return { ok: true };
+}
+
+export async function setLeaderboardOptIn(uid: string, on: boolean): Promise<void> {
+  await needDb().collection('srv_shop').doc(uid).set({ lbOptIn: on }, { merge: true });
+}
+
+async function accountAgeDays(uid: string): Promise<number> {
+  try { return (Date.now() - new Date((await getAuth().getUser(uid)).metadata.creationTime).getTime()) / 86400_000; }
+  catch { return 0; }
+}
+
+/** Gift QRoins to another member, identified by their referral code. Gifts never raise the recipient's lifetime tier score. */
+export async function giftCoins(uid: string, rawCode: string, rawAmount: unknown): Promise<ShopErr | { ok: true; newCoins: number; toName: string; amount: number }> {
+  const database = needDb();
+  const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const amount = Math.floor(Number(rawAmount));
+  if (code.length !== 8) return { ok: false, status: 400, error: 'Enter your friend’s 8-character code (found on their Rewards page).' };
+  if (!(amount >= GIFT_MIN && amount <= GIFT_MAX)) return { ok: false, status: 400, error: `You can gift ${GIFT_MIN} to ${GIFT_MAX} QRoins at a time.` };
+  if ((await accountAgeDays(uid)) < GIFT_MIN_ACCOUNT_DAYS) return { ok: false, status: 403, error: `Gifting unlocks ${GIFT_MIN_ACCOUNT_DAYS} days after you create your account.` };
+  return database.runTransaction(async (t): Promise<ShopErr | { ok: true; newCoins: number; toName: string; amount: number }> => {
+    const codeSnap = await t.get(database.collection('srv_referral_codes').doc(code));
+    if (!codeSnap.exists) return { ok: false, status: 404, error: 'No member has that code.' };
+    const toUid: string = codeSnap.data()!.uid;
+    if (toUid === uid) return { ok: false, status: 400, error: 'You cannot gift QRoins to yourself.' };
+    const fromRef = database.collection('users').doc(uid), toRef = database.collection('users').doc(toUid), sRef = database.collection('srv_shop').doc(uid);
+    const [from, to, s] = await Promise.all([t.get(fromRef), t.get(toRef), t.get(sRef)]);
+    if (!from.exists || !to.exists) return { ok: false, status: 409, error: 'One of the accounts is not ready yet.' };
+    const sd: Record<string, any> = s.data() || {};
+    const sentToday = sd.giftDay === dayKey() ? num(sd.giftSent) : 0;
+    if (sentToday + amount > GIFT_DAILY_CAP) return { ok: false, status: 429, error: `Daily gift limit reached (${GIFT_DAILY_CAP} QRoins per day).` };
+    const coins = num(from.data()!.coins, 50);
+    if (coins < amount) return { ok: false, status: 402, error: `You only have ${coins} QRoins.` };
+    const toName = shortName(to.data()!.displayName), fromName = shortName(from.data()!.displayName);
+    const now = new Date().toISOString();
+    t.update(fromRef, { coins: FieldValue.increment(-amount), updatedAt: now });
+    t.update(toRef, { coins: FieldValue.increment(amount), updatedAt: now }); // coins only; lifetime (tier) is untouched
+    t.set(sRef, { giftDay: dayKey(), giftSent: sentToday + amount }, { merge: true });
+    t.set(database.collection('srv_gifts').doc(), { fromUid: uid, toUid, fromName, toName, amount, at: Date.now() });
+    return { ok: true, newCoins: coins - amount, toName, amount };
+  });
+}
+
+/** Top members by QRoins earned this calendar month (opt-in only). */
+export async function getLeaderboard(uid: string) {
+  const database = needDb();
+  const month = monthKey();
+  const snap = await database.collection('srv_shop').where('lbOptIn', '==', true).limit(400).get();
+  const rows = snap.docs.filter((d) => d.data().monthBase?.month === month);
+  const refs = rows.map((d) => database.collection('users').doc(d.id));
+  const users = refs.length ? await database.getAll(...refs) : [];
+  const board = rows.map((d, i) => {
+    const sd = d.data(); const ud = users[i].data() || {};
+    const lifetime = num(ud.lifetimeCoins);
+    const flair = SHOP_ITEMS.find((x) => x.id === sd.flair)?.emoji || '';
+    return { uid: d.id, name: shortName(ud.displayName), earned: Math.max(0, lifetime - num(sd.monthBase.lifetime)), flair, stars: prestigeStars(lifetime) };
+  }).filter((r) => r.earned > 0).sort((a, b) => b.earned - a.earned);
+  const myIdx = board.findIndex((r) => r.uid === uid);
+  return {
+    month,
+    top: board.slice(0, 10).map(({ uid: _u, ...r }, i) => ({ rank: i + 1, ...r, me: board[i].uid === uid })),
+    me: myIdx >= 0 ? { rank: myIdx + 1, earned: board[myIdx].earned } : null,
+  };
+}
+
+/** Spends one AI use: the free daily allowance first, then purchased credits. */
+export async function consumeAi(uid: string): Promise<{ ok: true } | { ok: false }> {
+  const database = needDb();
+  const uRef = database.collection('users').doc(uid), sRef = database.collection('srv_shop').doc(uid);
+  return database.runTransaction(async (t) => {
+    const [u, s] = await Promise.all([t.get(uRef), t.get(sRef)]);
+    const ud = u.data() || {}; const sd: Record<string, any> = s.data() || {};
+    const allowance = aiAllowance(num(ud.lifetimeCoins, num(ud.coins, 0)));
+    if (allowance < 0) return { ok: true as const };
+    const used = sd.aiDay === dayKey() ? num(sd.aiUsed) : 0;
+    if (used < allowance) { t.set(sRef, { aiDay: dayKey(), aiUsed: used + 1 }, { merge: true }); return { ok: true as const }; }
+    if (num(sd.aiCredits) > 0) { t.set(sRef, { aiDay: dayKey(), aiUsed: used, aiCredits: FieldValue.increment(-1) }, { merge: true }); return { ok: true as const }; }
+    return { ok: false as const };
+  });
+}
+
+const brandingCache = new Map<string, { v: boolean; t: number }>();
+/** True while the page owner has an active "No branding" boost (cached for a minute). */
+export async function hasNoBranding(ownerUid?: string): Promise<boolean> {
+  if (!db || !ownerUid) return false;
+  const hit = brandingCache.get(ownerUid);
+  if (hit && Date.now() - hit.t < 60_000) return hit.v;
+  let v = false;
+  try { v = num((await db.collection('srv_shop').doc(ownerUid).get()).data()?.noBrandingUntil) > Date.now(); } catch { /* ignore */ }
+  brandingCache.set(ownerUid, { v, t: Date.now() });
+  return v;
+}

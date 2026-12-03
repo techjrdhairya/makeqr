@@ -22,6 +22,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { MakeQRLogo } from './MakeQRLogo';
 import { useAuth } from '../context/AuthContext';
 import { useCoins } from '../context/CoinsContext';
+import { useShop } from '../context/ShopContext';
 import { TierBadge } from './TierBadge';
 
 export type AppViewMode = 'home' | 'choose-type' | 'studio' | 'my-codes' | 'file-view' | 'expired' | 'barcode' | 'pricing' | 'support' | 'page-view' | 'bio-view' | 'rewards';
@@ -61,6 +62,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { user, openAuthModal, signOut } = useAuth();
   const { coins, tier, guestTrialAvailable, openCoinsModal } = useCoins();
+  const { flairEmoji } = useShop();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -266,7 +268,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="h-4 w-4 rounded-full bg-amber-400 flex items-center justify-center text-amber-950 shadow-2xs group-hover:rotate-12 transition-transform shrink-0">
               <QrCode className="h-2.5 w-2.5" />
             </div>
-            <span className="font-black">{coins}</span>
+            {flairEmoji && <span aria-hidden>{flairEmoji}</span>}<span className="font-black">{coins}</span>
             {tier.id !== 'bronze' && <span className="sm:hidden"><TierBadge tier={tier} size="xs" iconOnly /></span>}
             {tier.id !== 'bronze' && <span className="hidden sm:inline-flex"><TierBadge tier={tier} size="xs" /></span>}
             {guestTrialAvailable && (
