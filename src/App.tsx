@@ -50,6 +50,7 @@ import {
 import confetti from 'canvas-confetti';
 import { exportAllSavedQRsZip } from './utils/export-zip';
 import { ShopProvider } from './context/ShopContext';
+import { NoticeToast } from './components/NoticeToast';
 import { 
   Sparkles, 
   Printer, 
@@ -1824,6 +1825,7 @@ export default function App() {
           <CoinRewardToast />
           <TierCelebration />
           <ReferralPrompt />
+          <NoticeToast />
         </ShopProvider>
       </CoinsProvider>
     </AuthProvider>

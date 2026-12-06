@@ -1,7 +1,7 @@
 import React from 'react';
-import { Check, Lock, Sparkles } from 'lucide-react';
+import { Check, Lock, Sparkles, Star } from 'lucide-react';
 import { useCoins } from '../context/CoinsContext';
-import { TIERS, EXCLUSIVE_DESIGNS, getTierIndex } from '../utils/tiers';
+import { TIERS, EXCLUSIVE_DESIGNS, getTierIndex, getPrestige } from '../utils/tiers';
 import { TIER_ICONS } from './TierBadge';
 import { DesignSwatch } from './DesignSwatch';
 
@@ -11,6 +11,7 @@ export const TierShowcase: React.FC = () => {
   const myIdx = getTierIndex(lifetimeCoins);
   const Icon = TIER_ICONS[tier.id];
   const next = tierProgress.next;
+  const prestige = getPrestige(lifetimeCoins);
 
   return (
     <section aria-labelledby="tiers-h" className="space-y-4">
@@ -38,11 +39,23 @@ export const TierShowcase: React.FC = () => {
                 </div>
               </div>
               <p className="mt-2 text-xs text-slate-300">
-                {next ? <>Earn <b className="text-white">{tierProgress.remaining} more QRoins</b> to become <b className="text-white">{next.name}</b>. Spending QRoins never lowers your tier.</> : 'You have reached the highest tier. New rewards are added over time.'}
+                {next ? <>Earn <b className="text-white">{tierProgress.remaining} more QRoins</b> to become <b className="text-white">{next.name}</b>. Spending QRoins never lowers your tier.</> : 'You have reached the highest tier. Keep earning to collect Prestige ★ (see below).'}
               </p>
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Prestige */}
+      <div className="rounded-2xl border border-rose-200/70 bg-rose-50/60 p-4 dark:border-rose-900/40 dark:bg-rose-950/20">
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-black text-slate-900 dark:text-white">Prestige ★ <span className="font-semibold text-slate-500">(beyond Shogun VIP)</span></h3>
+          <span className="flex items-center gap-0.5 text-rose-600 dark:text-rose-400">{prestige.stars > 0 ? Array.from({ length: prestige.stars }).map((_, i) => <Star key={i} className="h-3.5 w-3.5 fill-current" />) : <span className="text-[11px] font-bold">No stars yet</span>}</span>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Once you are Shogun VIP, every <b>2,000 more lifetime QRoins</b> earns a Prestige star, up to 10 ★ (first star at 4,000). Each star gives <b>2% off everything in the QRoin Shop</b> (up to 20%) and shows next to your Shogun badge and on the leaderboard.
+          {' '}{prestige.stars >= 10 ? 'You have the maximum 10 stars!' : lifetimeCoins >= 2000 ? <>You have <b>{prestige.stars} ★</b> ({prestige.discount}% off). <b>{prestige.toNext} more QRoins</b> for your next star.</> : <>Reach Shogun VIP at 2,000, then your first star comes at 4,000.</>}
+        </p>
       </div>
 
       {/* Ladder */}

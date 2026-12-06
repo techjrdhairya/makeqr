@@ -11,6 +11,7 @@ interface ShopCtx {
   refresh: () => Promise<void>;
   buy: (itemId: string) => Promise<{ ok: boolean; message: string }>;
   setFlair: (id: string | null) => Promise<{ ok: boolean; message: string }>;
+  checkIn: () => Promise<{ ok: boolean; message: string }>;
   gift: (code: string, amount: number) => Promise<{ ok: boolean; message: string }>;
   setLeaderboardOptIn: (on: boolean) => Promise<void>;
 }
@@ -44,6 +45,13 @@ export const ShopProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setShop(r.data.shop);
     return { ok: true, message: id ? 'Flair equipped.' : 'Flair removed.' };
   };
+  const checkIn = async () => {
+    const r = await shopApi.checkIn();
+    if (!r.ok) return { ok: false, message: r.error };
+    setShop(r.data.shop);
+    setCoinsFromServer(r.data.newCoins, r.data.reward, `Day ${r.data.streak} check-in`);
+    return { ok: true, message: `Day ${r.data.streak} streak! +${r.data.reward} QRoins 🔥` };
+  };
   const gift = async (code: string, amount: number) => {
     const r = await shopApi.gift(code, amount);
     if (!r.ok) return { ok: false, message: r.error };
@@ -58,7 +66,7 @@ export const ShopProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const flairEmoji = shop?.flair ? (shop.items.find((i) => i.id === shop.flair)?.emoji || '') : '';
 
-  return <Ctx.Provider value={{ shop, unavailable, flairEmoji, refresh, buy, setFlair, gift, setLeaderboardOptIn }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ shop, unavailable, flairEmoji, refresh, buy, setFlair, checkIn, gift, setLeaderboardOptIn }}>{children}</Ctx.Provider>;
 };
 
 export const useShop = (): ShopCtx => {

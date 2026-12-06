@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { apiUrl } from '../utils/api-auth';
 import { 
   Download, 
   FileText, 
@@ -69,7 +70,7 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
   const handleDownload = () => {
     if (!file) return;
     const a = document.createElement('a');
-    a.href = file.dataUrl;
+    a.href = apiUrl(file.dataUrl);
     a.download = file.name;
     document.body.appendChild(a);
     a.click();
@@ -166,7 +167,7 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
                     poster={file.previewUrl}
                     className="h-full w-full object-contain"
                   >
-                    <source src={file.dataUrl} type={file.type || 'video/mp4'} />
+                    <source src={apiUrl(file.dataUrl)} type={file.type || 'video/mp4'} />
                     Your browser does not support the video tag.
                   </video>
                 </div>
@@ -224,7 +225,7 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
             ) : isImage ? (
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 max-h-72 flex items-center justify-center dark:border-slate-800 dark:bg-slate-950">
                 <img
-                  src={file.dataUrl}
+                  src={apiUrl(file.dataUrl)}
                   alt={file.name}
                   className="max-h-72 w-full object-contain p-2"
                 />

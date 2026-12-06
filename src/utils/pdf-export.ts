@@ -287,3 +287,54 @@ export async function exportLabelledSheetPDF(
 
   doc.save(`makeqr-print-sheet-${Date.now()}.pdf`);
 }
+
+/**
+ * Print-ready business-card sheet: 8 cards (85 x 55 mm) per A4 page with 3 mm bleed and trim marks,
+ * ready for a print shop. QR on the left, title + subtitle on the right.
+ * (PDF is RGB: browsers can't write true CMYK, but print shops convert RGB PDFs routinely.)
+ */
+export async function exportBusinessCardsPDF(
+  canvas: HTMLCanvasElement,
+  title: string = 'Scan me',
+  subtitle: string = '',
+  bgHex: string = '#ffffff',
+) {
+  const jsPDF = await getJsPDF();
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const W = 85, H = 55, BLEED = 3, GAP = 10, COLS = 2, ROWS = 4;
+  const x0 = (210 - (COLS * W + (COLS - 1) * GAP)) / 2;
+  const y0 = (297 - (ROWS * H + (ROWS - 1) * GAP)) / 2;
+  const hex = /^#[0-9a-f]{6}$/i.test(bgHex) ? bgHex : '#ffffff';
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const dark = (0.299 * r + 0.587 * g + 0.114 * b) < 140;
+  const img = canvas.toDataURL('image/png');
+  const qr = 40;
+
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      const x = x0 + col * (W + GAP), y = y0 + row * (H + GAP);
+      doc.setFillColor(r, g, b);
+      doc.rect(x - BLEED, y - BLEED, W + 2 * BLEED, H + 2 * BLEED, 'F'); // bleed area
+      try { doc.addImage(img, 'PNG', x + 6, y + (H - qr) / 2, qr, qr); } catch { /* skip */ }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(dark ? 255 : 30, dark ? 255 : 41, dark ? 255 : 59);
+      const lines = doc.splitTextToSize(title || 'Scan me', W - qr - 18).slice(0, 4);
+      doc.text(lines, x + qr + 12, y + H / 2 - (lines.length - 1) * 3, { baseline: 'middle' });
+      if (subtitle) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+        doc.setTextColor(dark ? 200 : 100, dark ? 210 : 116, dark ? 225 : 139);
+        doc.text(doc.splitTextToSize(subtitle, W - qr - 18).slice(0, 3), x + qr + 12, y + H / 2 + lines.length * 3.2 + 2);
+      }
+      // trim marks at the four trim corners, outside the bleed
+      doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.15); doc.setLineDashPattern([], 0);
+      for (const [cx, cy, sx, sy] of [[x, y, -1, -1], [x + W, y, 1, -1], [x, y + H, -1, 1], [x + W, y + H, 1, 1]] as const) {
+        doc.line(cx + sx * 3.5, cy, cx + sx * 6.5, cy);
+        doc.line(cx, cy + sy * 3.5, cx, cy + sy * 6.5);
+      }
+    }
+  }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(120, 120, 120);
+  doc.text('Business cards 85 x 55 mm · 3 mm bleed · cut on the trim marks', 105, 291, { align: 'center' });
+  doc.save(`makeqr-business-cards-${Date.now()}.pdf`);
+}

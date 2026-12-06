@@ -26,7 +26,7 @@ const Price: React.FC<{ cost: number; price: number }> = ({ cost, price }) => (
 export const ShopPanel: React.FC = () => {
   const { user, openAuthModal } = useAuth();
   const { lifetimeCoins } = useCoins();
-  const { shop, unavailable, buy, setFlair, gift, setLeaderboardOptIn } = useShop();
+  const { shop, unavailable, buy, setFlair, checkIn, gift, setLeaderboardOptIn } = useShop();
   const [tab, setTab] = useState<Tab>('boosts');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,6 +68,18 @@ export const ShopPanel: React.FC = () => {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"><ShoppingBag className="h-3.5 w-3.5 text-amber-500" /> QRoin Shop</h2>
         <span className="text-xs font-bold text-slate-700 dark:text-slate-200">{shop.coins} 🪙</span>
+      </div>
+
+      <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-orange-200/70 bg-orange-50/60 p-3 dark:border-orange-900/40 dark:bg-orange-950/20">
+        <div>
+          <div className="text-sm font-extrabold text-slate-900 dark:text-white">🔥 {shop.streak.count}-day streak</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {shop.streak.claimedToday ? 'Checked in today. See you tomorrow!' : `Check in for +${shop.streak.nextReward} QRoins.`} Day 7 pays +10 and day 30 pays +40 extra. Best: {shop.streak.best}.
+          </div>
+        </div>
+        <button type="button" disabled={shop.streak.claimedToday || busy === 'checkin'} onClick={() => act('checkin', checkIn)} className={btn}>
+          {shop.streak.claimedToday ? <><Check className="h-3.5 w-3.5" /> Done</> : 'Check in'}
+        </button>
       </div>
 
       {prestige.stars > 0 ? (
@@ -163,7 +175,7 @@ export const ShopPanel: React.FC = () => {
       {tab === 'gift' && (
         <div>
           <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-            Send {shop.giftLimits.min}–{shop.giftLimits.max} QRoins to a friend using their 8-character code (shown on their Rewards page). Gifts add to their balance, not their tier. You can still gift {shop.giftLimits.dailyLeft} today. Needs an account at least {shop.giftLimits.minAccountDays} days old.
+            Send {shop.giftLimits.min}–{shop.giftLimits.max} QRoins to a friend using their 8-character code (shown on their Rewards page). Gifts go straight to their balance. You can still gift {shop.giftLimits.dailyLeft} today. Needs an account at least {shop.giftLimits.minAccountDays} days old.
           </p>
           <div className="flex flex-wrap gap-2">
             <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))} placeholder="Friend’s code" className="w-36 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono tracking-widest dark:border-slate-700 dark:bg-slate-800 dark:text-white" />

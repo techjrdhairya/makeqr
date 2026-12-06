@@ -12,6 +12,7 @@
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, Firestore, FieldValue } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
+import { createHash, randomBytes } from 'crypto';
 import crypto from 'crypto';
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024; // keeps each file to ~8 Firestore documents
@@ -406,7 +407,7 @@ export async function getShopState(uid: string) {
   const ud = u.data()!;
   const sd: Record<string, any> = s.data() || {};
   const coins = num(ud.coins, 50);
-  const lifetime = num(ud.lifetimeCoins, coins);
+  const lifetime = Math.max(num(ud.lifetimeCoins), coins); // same rule as the app: tier = highest QRoins reached
   const month = monthKey();
   if (sd.monthBase?.month !== month) { // baseline for "earned this month"
     sd.monthBase = { month, lifetime };
@@ -432,6 +433,7 @@ export async function getShopState(uid: string) {
     owned: Array.isArray(sd.owned) ? (sd.owned as string[]) : [],
     flair: (sd.flair as string) || null,
     lbOptIn: Boolean(sd.lbOptIn),
+    streak: streakView(sd),
     gifts: gifts.slice(0, 10),
     giftLimits: { min: GIFT_MIN, max: GIFT_MAX, dailyLeft: Math.max(0, GIFT_DAILY_CAP - giftsSentToday), minAccountDays: GIFT_MIN_ACCOUNT_DAYS },
   };
@@ -448,7 +450,7 @@ export async function buyShopItem(uid: string, itemId: string): Promise<ShopErr 
     if (!u.exists) return { ok: false, status: 409, error: 'Your account is still being set up. Try again in a few seconds.' };
     const ud = u.data()!; const sd: Record<string, any> = s.data() || {};
     const coins = num(ud.coins, 50);
-    const price = priceFor(item, num(ud.lifetimeCoins, coins));
+    const price = priceFor(item, Math.max(num(ud.lifetimeCoins), coins));
     if (coins < price) return { ok: false, status: 402, error: `You need ${price - coins} more QRoins.` };
     const owned: string[] = Array.isArray(sd.owned) ? sd.owned : [];
     const patch: Record<string, any> = {};
@@ -460,7 +462,8 @@ export async function buyShopItem(uid: string, itemId: string): Promise<ShopErr 
       if (item.kind === 'flair') patch.flair = item.id;
     }
     t.set(sRef, patch, { merge: true });
-    t.update(uRef, { coins: FieldValue.increment(-price), updatedAt: new Date().toISOString() });
+    // Lock in the tier first: spending QRoins must never lower the membership tier.
+    t.update(uRef, { coins: FieldValue.increment(-price), lifetimeCoins: Math.max(num(ud.lifetimeCoins), coins), updatedAt: new Date().toISOString() });
     if (item.kind === 'branding') brandingCache.delete(uid);
     return { ok: true, newCoins: coins - price, itemName: item.name };
   });
@@ -488,7 +491,7 @@ async function accountAgeDays(uid: string): Promise<number> {
   catch { return 0; }
 }
 
-/** Gift QRoins to another member, identified by their referral code. Gifts never raise the recipient's lifetime tier score. */
+/** Gift QRoins to another member, identified by their referral code.  */
 export async function giftCoins(uid: string, rawCode: string, rawAmount: unknown): Promise<ShopErr | { ok: true; newCoins: number; toName: string; amount: number }> {
   const database = needDb();
   const code = String(rawCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -511,8 +514,10 @@ export async function giftCoins(uid: string, rawCode: string, rawAmount: unknown
     if (coins < amount) return { ok: false, status: 402, error: `You only have ${coins} QRoins.` };
     const toName = shortName(to.data()!.displayName), fromName = shortName(from.data()!.displayName);
     const now = new Date().toISOString();
-    t.update(fromRef, { coins: FieldValue.increment(-amount), updatedAt: now });
-    t.update(toRef, { coins: FieldValue.increment(amount), updatedAt: now }); // coins only; lifetime (tier) is untouched
+    const toCoins = num(to.data()!.coins, 50);
+    // Sender's tier is locked in before the coins leave; the recipient's tier reflects the higher balance they now hold.
+    t.update(fromRef, { coins: FieldValue.increment(-amount), lifetimeCoins: Math.max(num(from.data()!.lifetimeCoins), coins), updatedAt: now });
+    t.update(toRef, { coins: FieldValue.increment(amount), lifetimeCoins: Math.max(num(to.data()!.lifetimeCoins), toCoins + amount), updatedAt: now });
     t.set(sRef, { giftDay: dayKey(), giftSent: sentToday + amount }, { merge: true });
     t.set(database.collection('srv_gifts').doc(), { fromUid: uid, toUid, fromName, toName, amount, at: Date.now() });
     return { ok: true, newCoins: coins - amount, toName, amount };
@@ -529,7 +534,7 @@ export async function getLeaderboard(uid: string) {
   const users = refs.length ? await database.getAll(...refs) : [];
   const board = rows.map((d, i) => {
     const sd = d.data(); const ud = users[i].data() || {};
-    const lifetime = num(ud.lifetimeCoins);
+    const lifetime = Math.max(num(ud.lifetimeCoins), num(ud.coins));
     const flair = SHOP_ITEMS.find((x) => x.id === sd.flair)?.emoji || '';
     return { uid: d.id, name: shortName(ud.displayName), earned: Math.max(0, lifetime - num(sd.monthBase.lifetime)), flair, stars: prestigeStars(lifetime) };
   }).filter((r) => r.earned > 0).sort((a, b) => b.earned - a.earned);
@@ -548,7 +553,7 @@ export async function consumeAi(uid: string): Promise<{ ok: true } | { ok: false
   return database.runTransaction(async (t) => {
     const [u, s] = await Promise.all([t.get(uRef), t.get(sRef)]);
     const ud = u.data() || {}; const sd: Record<string, any> = s.data() || {};
-    const allowance = aiAllowance(num(ud.lifetimeCoins, num(ud.coins, 0)));
+    const allowance = aiAllowance(Math.max(num(ud.lifetimeCoins), num(ud.coins)));
     if (allowance < 0) return { ok: true as const };
     const used = sd.aiDay === dayKey() ? num(sd.aiUsed) : 0;
     if (used < allowance) { t.set(sRef, { aiDay: dayKey(), aiUsed: used + 1 }, { merge: true }); return { ok: true as const }; }
@@ -567,4 +572,237 @@ export async function hasNoBranding(ownerUid?: string): Promise<boolean> {
   try { v = num((await db.collection('srv_shop').doc(ownerUid).get()).data()?.noBrandingUntil) > Date.now(); } catch { /* ignore */ }
   brandingCache.set(ownerUid, { v, t: Date.now() });
   return v;
+}
+
+
+/* ====================================================================================
+ * Daily check-in streak + in-app notices (scan milestones)
+ *   srv_shop/{uid}: streak, streakBest, streakLast ("YYYY-MM-DD" in CHECKIN_TZ_MIN)
+ *   srv_notices/{id}: { uid, text, at, read }
+ * ================================================================================== */
+const CHECKIN_TZ_MIN = Number(process.env.CHECKIN_TZ_MIN ?? 330); // default IST
+const dayAt = (offsetDays = 0) => new Date(Date.now() + CHECKIN_TZ_MIN * 60_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
+export const checkInReward = (streak: number) => 2 + (streak % 7 === 0 ? 10 : 0) + (streak % 30 === 0 ? 40 : 0);
+
+export function streakView(sd: Record<string, any>) {
+  const last = sd.streakLast as string | undefined;
+  const claimedToday = last === dayAt(0);
+  const alive = claimedToday || last === dayAt(-1);
+  const count = alive ? num(sd.streak) : 0;
+  return { count, best: Math.max(num(sd.streakBest), count), claimedToday, nextReward: checkInReward(count + 1), toBonus: 7 - (count % 7) };
+}
+
+export async function dailyCheckIn(uid: string): Promise<ShopErr | { ok: true; streak: number; reward: number; newCoins: number }> {
+  const database = needDb();
+  const uRef = database.collection('users').doc(uid), sRef = database.collection('srv_shop').doc(uid);
+  return database.runTransaction(async (t): Promise<ShopErr | { ok: true; streak: number; reward: number; newCoins: number }> => {
+    const [u, s] = await Promise.all([t.get(uRef), t.get(sRef)]);
+    if (!u.exists) return { ok: false, status: 409, error: 'Your account is still being set up. Try again in a few seconds.' };
+    const sd: Record<string, any> = s.data() || {};
+    if (sd.streakLast === dayAt(0)) return { ok: false, status: 409, error: 'You already checked in today. Come back tomorrow!' };
+    const streak = sd.streakLast === dayAt(-1) ? num(sd.streak) + 1 : 1;
+    const reward = checkInReward(streak);
+    const coins = num(u.data()!.coins, 50);
+    t.set(sRef, { streak, streakLast: dayAt(0), streakBest: Math.max(num(sd.streakBest), streak) }, { merge: true });
+    t.update(uRef, { coins: FieldValue.increment(reward), lifetimeCoins: FieldValue.increment(reward), updatedAt: new Date().toISOString() });
+    return { ok: true, streak, reward, newCoins: coins + reward };
+  });
+}
+
+export async function addNotice(uid: string, text: string): Promise<void> {
+  if (!db || !uid) return;
+  try { await db.collection('srv_notices').add({ uid, text, at: Date.now(), read: false }); }
+  catch (e) { console.warn('[notices] add failed:', e); }
+}
+export async function getNotices(uid: string): Promise<{ id: string; text: string; at: number }[]> {
+  const snap = await needDb().collection('srv_notices').where('uid', '==', uid).limit(60).get();
+  return snap.docs.filter((d) => !d.data().read).map((d) => ({ id: d.id, text: String(d.data().text), at: num(d.data().at) }))
+    .sort((a, b) => b.at - a.at).slice(0, 10);
+}
+export async function markNoticesRead(uid: string): Promise<void> {
+  const database = needDb();
+  const snap = await database.collection('srv_notices').where('uid', '==', uid).limit(60).get();
+  const batch = database.batch();
+  snap.docs.forEach((d) => { if (!d.data().read) batch.update(d.ref, { read: true }); });
+  await batch.commit();
+}
+
+
+/* ====================================================================================
+ * Community template gallery
+ *   srv_templates/{id}        { ownerUid, by, name, design, uses, reports, hidden, createdAt }
+ *   srv_tplUses/{id}_{uid}    one doc per (template, user): rewards the creator once per user
+ *   srv_tplReports/{id}_{uid} one report per user; a template auto-hides at 3 reports
+ * Designs are rebuilt from a strict whitelist, so no user text / URLs / images can be smuggled in.
+ * ================================================================================== */
+export type TemplateDesign = {
+  colors: { foregroundType: string; fgColor1: string; fgColor2: string; gradientAngle: number; bgColor: string; eyeOuterColor: string; eyeInnerColor: string };
+  shapes: { dotType: string; cornerSquareType: string; cornerDotType: string };
+  frame: { style: string; frameColor: string; textColor: string; badgeColor: string };
+};
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+const pick = (v: unknown, allowed: string[], d: string) => (typeof v === 'string' && allowed.includes(v) ? v : d);
+const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX6.test(v) ? v.toLowerCase() : d);
+
+export function sanitizeDesign(raw: any): TemplateDesign | null {
+  if (!raw || typeof raw !== 'object' || !raw.colors || !raw.shapes) return null;
+  const c = raw.colors, s = raw.shapes, f = raw.frame || {};
+  if (!HEX6.test(String(c.fgColor1)) || !HEX6.test(String(c.bgColor))) return null;
+  return {
+    colors: {
+      foregroundType: pick(c.foregroundType, ['none', 'linear', 'radial'], 'none'),
+      fgColor1: hex(c.fgColor1, '#000000'), fgColor2: hex(c.fgColor2, hex(c.fgColor1, '#000000')),
+      gradientAngle: Math.max(0, Math.min(360, Math.round(num(c.gradientAngle, 0)))),
+      bgColor: hex(c.bgColor, '#ffffff'),
+      eyeOuterColor: hex(c.eyeOuterColor, hex(c.fgColor1, '#000000')), eyeInnerColor: hex(c.eyeInnerColor, hex(c.fgColor1, '#000000')),
+    },
+    shapes: {
+      dotType: pick(s.dotType, ['square', 'dots', 'rounded', 'extra-rounded', 'classy', 'classy-rounded'], 'square'),
+      cornerSquareType: pick(s.cornerSquareType, ['square', 'dot', 'extra-rounded'], 'square'),
+      cornerDotType: pick(s.cornerDotType, ['square', 'dot'], 'square'),
+    },
+    frame: {
+      style: pick(f.style, ['none', 'bottom-banner', 'top-pill', 'polaroid', 'badge-tag', 'minimal-border', 'phone-frame', 'stamp'], 'none'),
+      frameColor: hex(f.frameColor, '#0f172a'), textColor: hex(f.textColor, '#ffffff'), badgeColor: hex(f.badgeColor, '#0f172a'),
+    },
+  };
+}
+
+const TEMPLATE_MAX_PER_USER = 10, TEMPLATE_DAILY_CREATOR_CAP = 20, TEMPLATE_REPORT_HIDE = 3;
+let tplCache: { at: number; rows: any[] } | null = null;
+
+export async function publishTemplate(uid: string, rawName: unknown, rawDesign: unknown): Promise<ShopErr | { ok: true; id: string }> {
+  const database = needDb();
+  const name = String(rawName || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  if (name.length < 2) return { ok: false, status: 400, error: 'Give your template a name (2–40 characters).' };
+  const design = sanitizeDesign(rawDesign);
+  if (!design) return { ok: false, status: 400, error: 'That design could not be published.' };
+  const mine = await database.collection('srv_templates').where('ownerUid', '==', uid).limit(TEMPLATE_MAX_PER_USER + 1).get();
+  if (mine.size >= TEMPLATE_MAX_PER_USER) return { ok: false, status: 429, error: `You can publish up to ${TEMPLATE_MAX_PER_USER} templates. Delete one first.` };
+  const u = await database.collection('users').doc(uid).get();
+  const ref = database.collection('srv_templates').doc();
+  await ref.set({ ownerUid: uid, by: shortName(u.data()?.displayName), name, design, uses: 0, reports: 0, hidden: false, createdAt: Date.now() });
+  tplCache = null;
+  return { ok: true, id: ref.id };
+}
+
+export async function listTemplates(viewerUid: string | undefined, sort: 'popular' | 'new') {
+  const database = needDb();
+  if (!tplCache || Date.now() - tplCache.at > 30_000) {
+    const snap = await database.collection('srv_templates').orderBy('createdAt', 'desc').limit(300).get();
+    tplCache = { at: Date.now(), rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  }
+  const rows = tplCache.rows.filter((r) => !r.hidden);
+  rows.sort(sort === 'new' ? (a, b) => b.createdAt - a.createdAt : (a, b) => (b.uses - a.uses) || (b.createdAt - a.createdAt));
+  return rows.slice(0, 60).map((r) => ({ id: r.id, name: r.name, by: r.by, design: r.design, uses: num(r.uses), mine: !!viewerUid && r.ownerUid === viewerUid, createdAt: r.createdAt }));
+}
+
+export async function deleteTemplate(uid: string, id: string): Promise<ShopErr | { ok: true }> {
+  const ref = needDb().collection('srv_templates').doc(String(id));
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, status: 404, error: 'Template not found.' };
+  if (snap.data()!.ownerUid !== uid) return { ok: false, status: 403, error: 'That template is not yours.' };
+  await ref.delete(); tplCache = null;
+  return { ok: true };
+}
+
+/** Records that `uid` applied a template; pays its creator 1 QRoin the first time each member uses it (capped daily). */
+export async function useTemplate(uid: string, id: string): Promise<ShopErr | { ok: true; rewarded: boolean }> {
+  const database = needDb();
+  const tRef = database.collection('srv_templates').doc(String(id));
+  const useRef = database.collection('srv_tplUses').doc(`${String(id)}_${uid}`);
+  let notify: { owner: string; name: string; uses: number } | null = null;
+  const result = await database.runTransaction(async (t): Promise<ShopErr | { ok: true; rewarded: boolean }> => {
+    const [tpl, used] = await Promise.all([t.get(tRef), t.get(useRef)]);
+    if (!tpl.exists || tpl.data()!.hidden) return { ok: false, status: 404, error: 'Template not found.' };
+    if (used.exists) return { ok: true, rewarded: false };
+    const td = tpl.data()!; const owner: string = td.ownerUid;
+    t.set(useRef, { uid, at: Date.now() });
+    t.update(tRef, { uses: FieldValue.increment(1) });
+    if (owner === uid) return { ok: true, rewarded: false };
+    const oRef = database.collection('users').doc(owner), sRef = database.collection('srv_shop').doc(owner);
+    const [o, s] = await Promise.all([t.get(oRef), t.get(sRef)]);
+    const sd: Record<string, any> = s.data() || {};
+    const earned = sd.tplDay === dayKey() ? num(sd.tplEarned) : 0;
+    const uses = num(td.uses) + 1;
+    if (TPL_NOTIFY.includes(uses)) notify = { owner, name: String(td.name), uses };
+    if (!o.exists || earned >= TEMPLATE_DAILY_CREATOR_CAP) return { ok: true, rewarded: false };
+    t.update(oRef, { coins: FieldValue.increment(1), lifetimeCoins: FieldValue.increment(1), updatedAt: new Date().toISOString() });
+    t.set(sRef, { tplDay: dayKey(), tplEarned: earned + 1 }, { merge: true });
+    return { ok: true, rewarded: true };
+  });
+  if (notify) { const n = notify as { owner: string; name: string; uses: number }; addNotice(n.owner, `🎨 Your template “${n.name}” has been used ${n.uses} time${n.uses === 1 ? '' : 's'}. You earn 1 QRoin per new user!`); }
+  if (result.ok) tplCache = null;
+  return result;
+}
+const TPL_NOTIFY = [1, 10, 50, 100, 500, 1000];
+
+export async function reportTemplate(uid: string, id: string): Promise<{ ok: true }> {
+  const database = needDb();
+  const tRef = database.collection('srv_templates').doc(String(id));
+  const rRef = database.collection('srv_tplReports').doc(`${String(id)}_${uid}`);
+  await database.runTransaction(async (t) => {
+    const [tpl, rep] = await Promise.all([t.get(tRef), t.get(rRef)]);
+    if (!tpl.exists || rep.exists) return;
+    const reports = num(tpl.data()!.reports) + 1;
+    t.set(rRef, { uid, at: Date.now() });
+    t.update(tRef, { reports, hidden: reports >= TEMPLATE_REPORT_HIDE });
+  });
+  tplCache = null;
+  return { ok: true };
+}
+
+
+/* ====================================================================================
+ * Developer API keys
+ *   srv_apikeys/{kid}  { uid, label, hash (sha256 of the key), prefix, createdAt, lastUsedAt, uses }
+ * The full key is shown once at creation; only its hash is stored.
+ * ================================================================================== */
+const MAX_API_KEYS = 3;
+const hashKey = (k: string) => createHash('sha256').update(k).digest('hex');
+const keyCache = new Map<string, { uid: string; kid: string; t: number; touched: number }>();
+
+export async function createApiKey(uid: string, rawLabel: unknown): Promise<ShopErr | { ok: true; key: string; kid: string }> {
+  const database = needDb();
+  const label = String(rawLabel || '').replace(/[<>]/g, '').trim().slice(0, 40) || 'My app';
+  const existing = await database.collection('srv_apikeys').where('uid', '==', uid).limit(MAX_API_KEYS + 1).get();
+  if (existing.size >= MAX_API_KEYS) return { ok: false, status: 429, error: `You can have up to ${MAX_API_KEYS} API keys. Revoke one first.` };
+  const key = `mqk_${randomBytes(24).toString('base64url')}`;
+  const ref = database.collection('srv_apikeys').doc();
+  await ref.set({ uid, label, hash: hashKey(key), prefix: key.slice(0, 10), createdAt: Date.now(), lastUsedAt: 0, uses: 0 });
+  return { ok: true, key, kid: ref.id };
+}
+
+export async function listApiKeys(uid: string) {
+  const snap = await needDb().collection('srv_apikeys').where('uid', '==', uid).limit(10).get();
+  return snap.docs.map((d) => { const k = d.data(); return { kid: d.id, label: String(k.label), prefix: String(k.prefix), createdAt: num(k.createdAt), lastUsedAt: num(k.lastUsedAt), uses: num(k.uses) }; })
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function revokeApiKey(uid: string, kid: string): Promise<ShopErr | { ok: true }> {
+  const ref = needDb().collection('srv_apikeys').doc(String(kid));
+  const snap = await ref.get();
+  if (!snap.exists || snap.data()!.uid !== uid) return { ok: false, status: 404, error: 'Key not found.' };
+  await ref.delete();
+  for (const [h, v] of keyCache) if (v.kid === kid) keyCache.delete(h);
+  return { ok: true };
+}
+
+/** Resolves a raw key to its owner (cached 60 s). Returns null for unknown or revoked keys. */
+export async function resolveApiKey(raw: string): Promise<{ uid: string; kid: string } | null> {
+  if (!db || !/^mqk_[A-Za-z0-9_-]{32,}$/.test(raw)) return null;
+  const h = hashKey(raw);
+  let hit = keyCache.get(h);
+  if (!hit || Date.now() - hit.t > 60_000) {
+    const snap = await db.collection('srv_apikeys').where('hash', '==', h).limit(1).get();
+    if (snap.empty) { keyCache.delete(h); return null; }
+    hit = { uid: String(snap.docs[0].data().uid), kid: snap.docs[0].id, t: Date.now(), touched: hit?.touched || 0 };
+    keyCache.set(h, hit);
+    if (keyCache.size > 2000) keyCache.clear();
+  }
+  if (Date.now() - hit.touched > 300_000) { // record usage at most every 5 minutes
+    hit.touched = Date.now();
+    db.collection('srv_apikeys').doc(hit.kid).update({ lastUsedAt: Date.now(), uses: FieldValue.increment(1) }).catch(() => { /* key may have just been revoked */ });
+  }
+  return { uid: hit.uid, kid: hit.kid };
 }

@@ -31,7 +31,8 @@ import {
 import { 
   exportSingleQRPDF, 
   exportMultiStickerSheetPDF,
-  exportFoldableTableTentPDF 
+  exportFoldableTableTentPDF,
+  exportBusinessCardsPDF 
 } from '../utils/pdf-export';
 import { useCoins } from '../context/CoinsContext';
 
@@ -359,6 +360,17 @@ export const QRPreviewCard: React.FC<QRPreviewCardProps> = ({
       displayCanvasRef.current,
       config.frame.title || 'Scan Me',
       grid
+    );
+    setShowPdfMenu(false);
+  };
+
+  const handleExportBusinessCards = () => {
+    if (!displayCanvasRef.current) return;
+    exportBusinessCardsPDF(
+      displayCanvasRef.current,
+      config.frame.title || 'Scan me',
+      config.frame.subtitle || '',
+      config.colors.bgColor,
     );
     setShowPdfMenu(false);
   };
@@ -868,6 +880,14 @@ export const QRPreviewCard: React.FC<QRPreviewCardProps> = ({
                   className="w-full text-left rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/60"
                 >
                   Single Poster / Frame (A4)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportBusinessCards}
+                  className="w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-slate-700/60 transition-colors"
+                >
+                  <span>Business Cards (8-up, print-ready)</span>
+                  <span className="text-[9px] font-bold uppercase bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 px-1.5 py-0.5 rounded">Bleed</span>
                 </button>
                 <button
                   type="button"

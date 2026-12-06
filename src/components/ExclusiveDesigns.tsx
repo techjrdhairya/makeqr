@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Lock, Check } from 'lucide-react';
 import { QRConfig } from '../types';
 import { useCoins } from '../context/CoinsContext';
@@ -7,6 +7,7 @@ import { DesignSwatch } from './DesignSwatch';
 import { TierBadge } from './TierBadge';
 import { useShop } from '../context/ShopContext';
 import { SEASONAL_PACKS } from '../utils/shop';
+import { TemplateGalleryModal } from './TemplateGalleryModal';
 
 interface Props {
   config: QRConfig;
@@ -18,6 +19,7 @@ export const ExclusiveDesigns: React.FC<Props> = ({ config, onChange }) => {
   const { tier, lifetimeCoins, openCoinsModal } = useCoins();
   const myIdx = getTierIndex(lifetimeCoins);
   const { shop } = useShop();
+  const [showGallery, setShowGallery] = useState(false);
 
   const apply = (d: ExclusiveDesign) => {
     onChange({
@@ -33,6 +35,13 @@ export const ExclusiveDesigns: React.FC<Props> = ({ config, onChange }) => {
 
   return (
     <div className="space-y-6">
+      <button type="button" onClick={() => setShowGallery(true)} className="flex w-full items-center justify-between rounded-2xl border border-dashed border-indigo-300 bg-indigo-50/50 px-4 py-3 text-left cursor-pointer hover:bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/20">
+        <span><span className="block text-sm font-extrabold text-indigo-700 dark:text-indigo-300">🎨 Community templates</span><span className="text-xs text-slate-500 dark:text-slate-400">Use designs made by others, or publish yours and earn QRoins.</span></span>
+        <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">Browse →</span>
+      </button>
+      {showGallery && (
+        <TemplateGalleryModal config={config} onClose={() => setShowGallery(false)} onApply={(t) => apply({ id: t.id, name: t.name, tier: 'bronze', ...t.design } as ExclusiveDesign)} />
+      )}
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-slate-500 dark:text-slate-400">Earn QRoins to rank up and unlock new design packs. You are <b className="text-slate-700 dark:text-slate-200">{tier.name}</b>.</p>
         <button type="button" onClick={() => openCoinsModal()} className="shrink-0 text-xs font-bold text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer">View tiers</button>

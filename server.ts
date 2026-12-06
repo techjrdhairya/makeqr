@@ -213,6 +213,18 @@ function saveScanStats() {
     try { fs.writeFileSync(SCANS_FILE, JSON.stringify(Array.from(scanStats.values())), 'utf-8'); } catch {}
   }, 500);
 }
+const SCAN_MILESTONES = [1, 10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000];
+/** Tell the owner (in-app notice) when one of their QR codes / pages / files hits a scan milestone. */
+function notifyMilestone(key: string, count: number) {
+  const dl = dynamicLinks.get(key);
+  const pg = hostedPages.get(key.replace(/^p-/, ''));
+  const pf = publicFiles.get(key);
+  const owner = dl?.ownerUid || (key.startsWith('p-') ? pg?.ownerUid : undefined) || (pf as any)?.ownerUid;
+  if (!owner) return;
+  const name = dl?.title || (key.startsWith('p-') ? pg?.title : undefined) || pf?.name || 'Your QR code';
+  const text = count === 1 ? `🎉 “${name}” was scanned for the first time!` : `🚀 “${name}” just reached ${count.toLocaleString('en-US')} scans!`;
+  store.addNotice(owner, text);
+}
 const recentScanGuard = new Map<string, number>();
 function recordScan(rawKey: string, req: express.Request) {
   const key = (rawKey || '').trim().toLowerCase();
@@ -259,6 +271,7 @@ function recordScan(rawKey: string, req: express.Request) {
 
   const stat: ScanStat = scanStats.get(key) || { key, scanCount: 0, lastScannedAt: null, locations: [], recentScans: [], devices: { mobile: 0, desktop: 0, tablet: 0 } };
   stat.scanCount += 1;
+  if (CLOUD && SCAN_MILESTONES.includes(stat.scanCount)) notifyMilestone(key, stat.scanCount);
   stat.lastScannedAt = nowTs;
   stat.byDay = stat.byDay || {};
   stat.byDay[dayKey] = (stat.byDay[dayKey] || 0) + 1;
@@ -636,6 +649,20 @@ async function startServer() {
     res.json({ status: 'ok' });
   });
 
+  // CORS: lets the Firebase-hosted site (makeqr.web.app) call this API directly from the browser.
+  const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://makeqr.web.app,https://makeqr.firebaseapp.com').split(',').map((o) => o.trim()).filter(Boolean);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-API-Key');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Max-Age', '86400');
+      if (req.method === 'OPTIONS') return res.sendStatus(204);
+    }
+    next();
+  });
   app.use(compression());
   app.use((req, res, next) => {
     const sock = req.socket;
@@ -1300,7 +1327,7 @@ async function startServer() {
     res.json(view);
   });
  
-  app.post('/api/dynamic', rateLimit(60), requireUser, async (req, res) => {
+  const saveDynamicLink: express.RequestHandler = async (req, res) => {
     const { id, customSlug, oldId, title, targetUrl, contentType, expirationDate, expirationMessage, rules: incomingRules } = req.body;
     const callerUid: string | undefined = (req as any).user?.uid;
     if (!targetUrl) {
@@ -1434,6 +1461,87 @@ async function startServer() {
       link: publicLinkView(record),
       redirectUrl: `/${linkId}`,
     });
+  };
+  app.post('/api/dynamic', rateLimit(60), requireUser, saveDynamicLink);
+
+  // --- Developer API: manage keys (signed-in members) ---
+  app.get('/api/keys', rateLimit(60), async (req, res) => {
+    if (!CLOUD) return res.json({ enabled: false, keys: [] });
+    const u = await store.verifyToken(req.headers.authorization);
+    if (!u) return res.status(401).json({ error: 'Please sign in first.' });
+    try { res.json({ enabled: true, keys: await store.listApiKeys(u.uid) }); } catch (e) { console.error('keys list failed:', e); res.status(500).json({ error: 'Could not load keys.' }); }
+  });
+  app.post('/api/keys', rateLimit(10), async (req, res) => {
+    if (!CLOUD) return res.status(503).json({ error: 'API keys need the cloud-enabled server.' });
+    const u = await store.verifyToken(req.headers.authorization);
+    if (!u) return res.status(401).json({ error: 'Please sign in first.' });
+    try {
+      const r = await store.createApiKey(u.uid, req.body?.label);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, key: r.key, kid: r.kid });
+    } catch (e) { console.error('key create failed:', e); res.status(500).json({ error: 'Could not create the key.' }); }
+  });
+  app.delete('/api/keys/:kid', rateLimit(20), async (req, res) => {
+    if (!CLOUD) return res.status(503).json({ error: 'API keys need the cloud-enabled server.' });
+    const u = await store.verifyToken(req.headers.authorization);
+    if (!u) return res.status(401).json({ error: 'Please sign in first.' });
+    try {
+      const r = await store.revokeApiKey(u.uid, req.params.kid);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true });
+    } catch (e) { console.error('key revoke failed:', e); res.status(500).json({ error: 'Could not revoke the key.' }); }
+  });
+
+  // --- Developer API v1 (API key auth). Reuses the app's own validation: unsafe / private destinations are refused. ---
+  const apiBuckets = new Map<string, { n: number; t: number }>();
+  const apiKeyAuth: express.RequestHandler = async (req, res, next) => {
+    if (!CLOUD) return res.status(503).json({ error: 'The API needs the cloud-enabled server.' });
+    const raw = String(req.headers['x-api-key'] || String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '').trim();
+    let k: { uid: string; kid: string } | null = null;
+    try { k = await store.resolveApiKey(raw); } catch (e) { console.error('api key lookup failed:', e); return res.status(500).json({ error: 'Could not verify the key.' }); }
+    if (!k) return res.status(401).json({ error: 'Invalid or revoked API key. Send it as "Authorization: Bearer mqk_..." or "X-API-Key".' });
+    const now = Date.now();
+    const b = apiBuckets.get(k.kid);
+    if (!b || now - b.t > 60_000) apiBuckets.set(k.kid, { n: 1, t: now });
+    else if (++b.n > 60) return res.status(429).json({ error: 'Rate limit: 60 requests per minute per key.' });
+    if (apiBuckets.size > 5000) apiBuckets.clear();
+    (req as any).user = { uid: k.uid };
+    next();
+  };
+  const siteOrigin = (req: express.Request) => `${String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0]}://${req.get('host')}`;
+  const apiLinkView = (req: express.Request, l: any) => { const v = publicLinkView(l); return { id: v.id, title: v.title, url: v.targetUrl, shortUrl: `${siteOrigin(req)}/${v.id}`, scans: v.scanCount || 0, expiresAt: v.expirationDate || null, createdAt: v.createdAt, updatedAt: v.updatedAt }; };
+  const withShortUrl = (req: express.Request, res: express.Response) => {
+    const orig = res.json.bind(res);
+    res.json = ((b: any) => orig(b?.link ? { success: true, link: apiLinkView(req, b.link) } : b)) as any;
+  };
+
+  app.post('/api/v1/links', rateLimit(300), apiKeyAuth, async (req, res) => {
+    const uid: string = (req as any).user.uid;
+    if (Array.from(dynamicLinks.values()).filter((l) => l.ownerUid === uid).length >= 2000) return res.status(429).json({ error: 'Link limit reached for this account (2000).' });
+    const b = req.body || {};
+    if (typeof b.url !== 'string' || !b.url.trim()) return res.status(400).json({ error: '"url" is required.' });
+    req.body = { targetUrl: b.url, title: typeof b.title === 'string' ? b.title.slice(0, 120) : undefined, customSlug: typeof b.slug === 'string' ? b.slug : undefined, contentType: 'url' };
+    withShortUrl(req, res);
+    return saveDynamicLink(req, res, () => {});
+  });
+  app.get('/api/v1/links', rateLimit(300), apiKeyAuth, (req, res) => {
+    const uid: string = (req as any).user.uid;
+    const list = Array.from(dynamicLinks.values()).filter((l) => l.ownerUid === uid).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 500);
+    res.json({ links: list.map((l) => apiLinkView(req, l)) });
+  });
+  app.get('/api/v1/links/:id', rateLimit(300), apiKeyAuth, (req, res) => {
+    const l = dynamicLinks.get(String(req.params.id).toLowerCase());
+    if (!l || l.ownerUid !== (req as any).user.uid) return res.status(404).json({ error: 'Link not found.' });
+    res.json({ link: apiLinkView(req, l) });
+  });
+  app.patch('/api/v1/links/:id', rateLimit(300), apiKeyAuth, async (req, res) => {
+    const id = String(req.params.id).toLowerCase();
+    const ex = dynamicLinks.get(id);
+    if (!ex || ex.ownerUid !== (req as any).user.uid) return res.status(404).json({ error: 'Link not found.' });
+    const b = req.body || {};
+    req.body = { id, title: typeof b.title === 'string' ? b.title.slice(0, 120) : ex.title, targetUrl: typeof b.url === 'string' && b.url.trim() ? b.url : ex.targetUrl, contentType: ex.contentType };
+    withShortUrl(req, res);
+    return saveDynamicLink(req, res, () => {});
   });
  
   app.delete('/api/dynamic/:id', rateLimit(60), requireUser, (req, res) => {
@@ -1907,6 +2015,64 @@ async function startServer() {
       if (!r.ok) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, shop: await store.getShopState(u.uid) });
     } catch (e) { shopFail(res, e, 'flair'); }
+  });
+  // --- Community templates ---
+  const tplViewer = async (req: express.Request) => (CLOUD ? await store.verifyToken(req.headers.authorization) : null);
+  app.get('/api/templates', rateLimit(90), async (req, res) => {
+    if (!CLOUD) return res.json({ enabled: false, templates: [] });
+    try {
+      const u = await tplViewer(req);
+      res.json({ enabled: true, templates: await store.listTemplates(u?.uid, req.query.sort === 'new' ? 'new' : 'popular') });
+    } catch (e) { console.error('templates list failed:', e); res.status(500).json({ error: 'Could not load templates.' }); }
+  });
+  app.post('/api/templates', rateLimit(10), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.publishTemplate(u.uid, req.body?.name, req.body?.design);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, id: r.id });
+    } catch (e) { shopFail(res, e, 'template publish'); }
+  });
+  app.delete('/api/templates/:id', rateLimit(20), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.deleteTemplate(u.uid, req.params.id);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true });
+    } catch (e) { shopFail(res, e, 'template delete'); }
+  });
+  app.post('/api/templates/:id/use', rateLimit(60), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.useTemplate(u.uid, req.params.id);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, rewarded: r.rewarded });
+    } catch (e) { shopFail(res, e, 'template use'); }
+  });
+  app.post('/api/templates/:id/report', rateLimit(20), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try { res.json(await store.reportTemplate(u.uid, req.params.id)); } catch (e) { shopFail(res, e, 'template report'); }
+  });
+  app.post('/api/shop/checkin', rateLimit(10), async (req, res) => {
+    const u = await shopUser(req, res); if (!u) return;
+    try {
+      const r = await store.dailyCheckIn(u.uid);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ success: true, streak: r.streak, reward: r.reward, newCoins: r.newCoins, shop: await store.getShopState(u.uid) });
+    } catch (e) { shopFail(res, e, 'checkin'); }
+  });
+  app.get('/api/notices', rateLimit(60), async (req, res) => {
+    if (!CLOUD) return res.json({ notices: [] });
+    const u = await store.verifyToken(req.headers.authorization);
+    if (!u) return res.json({ notices: [] });
+    try { res.json({ notices: await store.getNotices(u.uid) }); } catch { res.json({ notices: [] }); }
+  });
+  app.post('/api/notices/read', rateLimit(30), async (req, res) => {
+    if (!CLOUD) return res.json({ success: true });
+    const u = await store.verifyToken(req.headers.authorization);
+    if (!u) return res.status(401).json({ error: 'Please sign in first.' });
+    try { await store.markNoticesRead(u.uid); } catch { /* ignore */ }
+    res.json({ success: true });
   });
   app.post('/api/shop/gift', rateLimit(10), async (req, res) => {
     const u = await shopUser(req, res); if (!u) return;

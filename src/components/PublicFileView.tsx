@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { apiUrl } from '../utils/api-auth';
 import { 
   Download, 
   FileText, 
@@ -192,7 +193,7 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
   const handleDownload = () => {
     if (!file) return;
     const a = document.createElement('a');
-    a.href = file.dataUrl;
+    a.href = apiUrl(file.dataUrl);
     a.download = file.name;
     document.body.appendChild(a);
     a.click();
@@ -378,7 +379,7 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
               {isImage ? (
                 <div className="max-w-2xl max-h-[550px] overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 shadow-sm">
                   <img
-                    src={file.dataUrl}
+                    src={apiUrl(file.dataUrl)}
                     alt={file.name}
                     className="max-h-[520px] w-full object-contain rounded-xl"
                   />
@@ -387,7 +388,7 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
                 <div className="w-full max-w-2xl rounded-2xl overflow-hidden shadow-md bg-black border border-slate-800">
                   <video
                     ref={videoRef}
-                    src={file.dataUrl}
+                    src={apiUrl(file.dataUrl)}
                     controls
                     controlsList={canDownload ? undefined : 'nodownload'}
                     preload="metadata"
@@ -400,7 +401,7 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
                   <Music className="h-16 w-16 text-indigo-500 mx-auto mb-4 animate-bounce" />
                   <h3 className="font-bold text-sm text-slate-800 dark:text-slate-200 mb-4">{file.name}</h3>
                   <audio
-                    src={file.dataUrl}
+                    src={apiUrl(file.dataUrl)}
                     controls
                     className="w-full"
                   />
@@ -408,7 +409,7 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
               ) : isPdf ? (
                 <div className="w-full h-[520px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col">
                   <iframe
-                    src={`${file.dataUrl}#toolbar=1`}
+                    src={`${apiUrl(file.dataUrl)}#toolbar=1`}
                     title={file.name}
                     className="w-full flex-1 border-0"
                   />

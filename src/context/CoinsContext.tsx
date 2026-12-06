@@ -278,7 +278,18 @@ export const CoinsProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [coins, lifetime, guestTrialUsed, unlockedFeatures, user]);
 
   // Membership tier comes from lifetime QRoins earned (a balance that was only ever spent never drops it)
-  const effectiveLifetime = Math.max(lifetime, coins);
+  const rawLifetime = Math.max(lifetime, coins);
+  // Safety net: remember the highest value reached on this device so the tier can never visually drop after spending.
+  const [highWater, setHighWater] = useState(0);
+  useEffect(() => {
+    try { setHighWater(user ? parseInt(localStorage.getItem(`makeqr_tier_hw_${user.uid}`) || '0', 10) || 0 : 0); } catch { setHighWater(0); }
+  }, [user?.uid]);
+  useEffect(() => {
+    if (!user || !profileReady || rawLifetime <= highWater) return;
+    setHighWater(rawLifetime);
+    try { localStorage.setItem(`makeqr_tier_hw_${user.uid}`, String(rawLifetime)); } catch { /* ignore */ }
+  }, [rawLifetime, profileReady, user?.uid]);
+  const effectiveLifetime = Math.max(rawLifetime, user ? highWater : 0);
   const tier = getTier(effectiveLifetime);
   const tierProgress = getTierProgress(effectiveLifetime);
 

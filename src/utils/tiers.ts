@@ -39,7 +39,7 @@ export const TIERS: TierDef[] = [
   {
     id: 'shogun', name: 'Shogun VIP', min: 2000, tagline: 'The highest honour',
     gradient: 'linear-gradient(135deg,#fecaca 0%,#e11d48 40%,#7f1d1d 75%,#1c1917 100%)', glow: 'rgba(225,29,72,.55)', solid: '#e11d48', onSolid: '#fff',
-    perks: ['Everything in Premium', 'Shogun Imperial Pack: 4 flagship designs', 'AI Brand Stylist, free', 'Animated Shogun VIP badge', 'First access to new tier rewards'],
+    perks: ['Everything in Premium', 'Shogun Imperial Pack: 4 flagship designs', 'AI Brand Stylist, free', 'Animated Shogun VIP badge', 'First access to new tier rewards', 'Prestige ★ every 2,000 QRoins beyond Shogun: 2% off the QRoin Shop per star (max 10 ★)'],
     freeFeatures: ['premium-frames', 'svg-4k-export', 'batch-generator', 'ai-brand-stylist'],
   },
 ];

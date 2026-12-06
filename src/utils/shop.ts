@@ -13,6 +13,7 @@ export interface ShopState {
   owned: string[];
   flair: string | null;
   lbOptIn: boolean;
+  streak: { count: number; best: number; claimedToday: boolean; nextReward: number; toBonus: number };
   gifts: { from: string; amount: number; at: number }[];
   giftLimits: { min: number; max: number; dailyLeft: number; minAccountDays: number };
 }
@@ -34,6 +35,7 @@ export const shopApi = {
   state: () => call<ShopState>('/api/shop'),
   buy: (itemId: string) => call<{ newCoins: number; itemName: string; shop: ShopState }>('/api/shop/buy', { itemId }),
   flair: (flair: string | null) => call<{ shop: ShopState }>('/api/shop/flair', { flair }),
+  checkIn: () => call<{ streak: number; reward: number; newCoins: number; shop: ShopState }>('/api/shop/checkin', {}),
   gift: (code: string, amount: number) => call<{ newCoins: number; toName: string; amount: number; shop: ShopState }>('/api/shop/gift', { code, amount }),
   leaderboard: () => call<LeaderboardState>('/api/shop/leaderboard'),
   optIn: (on: boolean) => call<{ shop: ShopState }>('/api/shop/leaderboard/optin', { on }),
@@ -76,3 +78,8 @@ export const SEASONAL_PACKS: { id: string; name: string; emoji: string; designs:
     mk('summer-sunset', 'Beach Sunset', '#7c3aed', '#f97316', '#fffbeb', '#6d28d9', '#ea580c', 'classy-rounded', 'extra-rounded', 'dot', 160),
   ] },
 ];
+
+export const noticeApi = {
+  list: () => call<{ notices: { id: string; text: string; at: number }[] }>('/api/notices'),
+  read: () => call<{ success: boolean }>('/api/notices/read', {}),
+};

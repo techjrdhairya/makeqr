@@ -16,8 +16,7 @@ import {
   Folder,
   Tag,
   Printer,
-  TrendingUp
-} from 'lucide-react';
+  TrendingUp, Upload, KeyRound } from 'lucide-react';
 import { SavedQR, FileData, QRConfig } from '../types';
 import { getConfigPayload } from '../utils/qr-generator';
 import { DEFAULT_CONFIG } from '../utils/qr-constants';
@@ -25,6 +24,8 @@ import { QRAnalyticsModal } from './QRAnalyticsModal';
 import { fetchQRAnalytics, isTrackable } from '../utils/analytics';
 import { OrganiseModal, CampaignPanel, FolderTagChips } from './OrganisePanels';
 import { exportLabelledSheetPDF } from '../utils/pdf-export';
+import { BulkEditLinksModal } from './BulkEditLinksModal';
+import { ApiKeysModal } from './ApiKeysModal';
 
 interface MyQRCodesPageProps {
   savedItems: SavedQR[];
@@ -59,6 +60,8 @@ export const MyQRCodesPage: React.FC<MyQRCodesPageProps> = ({
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [tagFilter, setTagFilter] = useState<string>('');
   const [organiseQR, setOrganiseQR] = useState<SavedQR | null>(null);
+  const [showBulkEdit, setShowBulkEdit] = useState(false);
+  const [showApiKeys, setShowApiKeys] = useState(false);
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -290,6 +293,8 @@ export const MyQRCodesPage: React.FC<MyQRCodesPageProps> = ({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2">
+            <button type="button" id="api-keys" onClick={() => setShowApiKeys(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-600 cursor-pointer dark:border-slate-700 dark:text-slate-300"><KeyRound className="h-3.5 w-3.5" />Developer API</button>
+            <button type="button" id="bulk-edit-links" onClick={() => setShowBulkEdit(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-600 cursor-pointer dark:border-slate-700 dark:text-slate-300"><Upload className="h-3.5 w-3.5" />Bulk edit links</button>
             <button type="button" id="toggle-campaigns" onClick={() => setShowCampaigns((v) => !v)} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${showCampaigns ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}><TrendingUp className="h-3.5 w-3.5" />Compare campaigns</button>
             <button type="button" id="toggle-select" onClick={() => { setSelectMode((v) => !v); setSelectedIds(new Set()); }} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${selectMode ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300' : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'}`}><Printer className="h-3.5 w-3.5" />{selectMode ? 'Cancel selection' : 'Print sheet'}</button>
             {selectMode && (
@@ -526,6 +531,8 @@ export const MyQRCodesPage: React.FC<MyQRCodesPageProps> = ({
         onClose={() => setAnalyticsModalQR(null)}
         qr={analyticsModalQR}
       />
+      {showBulkEdit && <BulkEditLinksModal onClose={() => setShowBulkEdit(false)} />}
+      {showApiKeys && <ApiKeysModal onClose={() => setShowApiKeys(false)} />}
     </div>
   );
 };
