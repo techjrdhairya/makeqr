@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { MakeQRLogo } from './MakeQRLogo';
 import { apiUrl } from '../utils/api-auth';
 import { 
   Download, 
@@ -228,36 +229,21 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-white flex flex-col justify-between transition-colors">
-      {/* Top Navbar */}
-      <header className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 px-4 sm:px-6 py-3.5">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
-              <QrCode className="h-5 w-5" />
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between transition-colors duration-200">
+      {/* Top Navbar: same look as the main app header */}
+      <header className="sticky top-0 z-40 w-full border-b border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90 transition-colors">
+        <div className="mx-auto flex h-12 sm:h-14 lg:h-16 max-w-7xl items-center justify-between px-2.5 min-[380px]:px-3 sm:px-6 lg:px-8 gap-2">
+          <button type="button" onClick={onGoToStudio} className="flex items-center gap-1.5 sm:gap-2 text-left group cursor-pointer focus:outline-none shrink-0" title="Go to MakeQR">
+            <MakeQRLogo className="h-9 w-9 min-[380px]:h-10 min-[380px]:w-10 sm:h-11 sm:w-11 lg:h-10 lg:w-10 xl:h-11 xl:w-11 shrink-0 group-hover:scale-105 transition-transform" />
+            <div className="flex items-center gap-1.5">
+              <span className="font-black tracking-tight text-slate-900 dark:text-white text-base min-[380px]:text-lg sm:text-xl lg:text-lg xl:text-xl group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">MakeQR</span>
+              <span className="hidden min-[400px]:inline-flex items-center rounded-full bg-indigo-50 dark:bg-indigo-950/80 px-1.5 py-0.2 text-[9px] sm:text-[10px] font-bold text-indigo-700 dark:text-indigo-300 ring-1 ring-inset ring-indigo-700/10 dark:ring-indigo-400/20">PRO</span>
             </div>
-            <span className="font-extrabold text-lg tracking-tight text-slate-900 dark:text-white">
-              Make<span className="text-indigo-600 dark:text-indigo-400">QR</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onCreateNewQR}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Create QR Code</span>
-            </button>
-            <button
-              type="button"
-              onClick={onGoToStudio}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors"
-            >
-              Create a QR
-            </button>
-          </div>
+          </button>
+          <button type="button" onClick={onCreateNewQR} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Create QR Code</span>
+          </button>
         </div>
       </header>
 
