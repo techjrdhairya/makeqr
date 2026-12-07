@@ -42,6 +42,10 @@ export interface FileData {
   serverSynced?: boolean;
   allowDownload?: boolean;
   hasPassword?: boolean;
+  maxDownloads?: number;
+  downloadCount?: number;
+  downloadsLeft?: number | null;
+  downloadLimitReached?: boolean;
 }
 
 export interface WifiData {

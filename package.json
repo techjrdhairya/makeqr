@@ -26,6 +26,7 @@
     "firebase-admin": "^13.0.0",
     "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
+    "pdfjs-dist": "^4.10.38",
     "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.546.0",

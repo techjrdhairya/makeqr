@@ -11,6 +11,7 @@ interface Props {
 export const FileAccessPanel: React.FC<Props> = ({ config, onChange }) => {
   const file = config.file;
   const [password, setPassword] = useState('');
+  const [limit, setLimit] = useState<string>(String(config.file?.maxDownloads || ''));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -28,7 +29,7 @@ export const FileAccessPanel: React.FC<Props> = ({ config, onChange }) => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || (res.status === 401 ? 'Please sign in first.' : 'Could not save.'));
-      onChange({ file: { ...file, allowDownload: data.allowDownload, hasPassword: data.hasPassword } });
+      onChange({ file: { ...file, allowDownload: data.allowDownload, hasPassword: data.hasPassword, maxDownloads: data.maxDownloads, downloadCount: data.downloadCount } });
       return data;
     } catch (e: any) {
       setMsg({ ok: false, text: e?.message || 'Could not save.' });
@@ -41,6 +42,16 @@ export const FileAccessPanel: React.FC<Props> = ({ config, onChange }) => {
   const toggleDownload = async () => {
     const data = await call({ allowDownload: !allowDownload });
     if (data) setMsg({ ok: true, text: data.allowDownload ? 'Downloads allowed.' : 'View-only: the download button is hidden.' });
+  };
+  const saveLimit = async () => {
+    const n = limit.trim() === '' ? 0 : Math.floor(Number(limit));
+    if (!isFinite(n) || n < 0) return setMsg({ ok: false, text: 'Enter a whole number, or leave empty for unlimited.' });
+    const data = await call({ maxDownloads: n });
+    if (data) setMsg({ ok: true, text: n > 0 ? `Limit set: ${n} download${n === 1 ? '' : 's'} in total.` : 'Download limit removed (unlimited).' });
+  };
+  const resetCount = async () => {
+    const data = await call({ resetDownloads: true });
+    if (data) setMsg({ ok: true, text: 'Download counter reset to 0.' });
   };
   const savePassword = async () => {
     const data = await call({ password });
@@ -61,6 +72,26 @@ export const FileAccessPanel: React.FC<Props> = ({ config, onChange }) => {
           <span className="block text-[11px] text-slate-500 dark:text-slate-400">Turn off for view-only. This hides the download button; it can't stop screenshots.</span>
         </span>
       </label>
+
+      {allowDownload && (
+        <div>
+          <p className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+            <Download className="h-3.5 w-3.5" /> Download limit
+            {!!file.maxDownloads && <span className="font-semibold text-slate-500">· used {file.downloadCount || 0} of {file.maxDownloads}</span>}
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="number" min={0} value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="Unlimited"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+            <button type="button" disabled={busy} onClick={saveLimit} className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Save</button>
+            {!!file.maxDownloads && (
+              <button type="button" disabled={busy} onClick={resetCount} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 dark:border-slate-700 dark:text-slate-300">Reset count</button>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Total downloads allowed across everyone. Once reached, the file stays viewable but the download button is removed.</p>
+        </div>
+      )}
 
       <div>
         <p className="mb-1 flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">

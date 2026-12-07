@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { MakeQRLogo } from './MakeQRLogo';
 import { apiUrl } from '../utils/api-auth';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 import { 
   Download, 
   FileText, 
@@ -44,7 +45,8 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
   const [pw, setPw] = useState('');
   const [pwError, setPwError] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
-  const canDownload = file?.allowDownload !== false;
+  const canDownload = file?.allowDownload !== false && !file?.downloadLimitReached;
+  const [dlMsg, setDlMsg] = useState('');
 
   const handleUnlock = async () => {
     if (!locked || !pw) return;
@@ -191,10 +193,32 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
     };
   }, [fileId]);
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!file) return;
+    setDlMsg('');
+    let href = apiUrl(file.dataUrl);
+    // Files hosted by MakeQR: ask the server for a one-time download link, so owner download limits are enforced.
+    const m = /^(.*\/api\/files\/[^/]+)\/raw(?:\?k=([^&]+))?$/.exec(file.dataUrl || '');
+    if (m) {
+      try {
+        const r = await fetch(apiUrl(`${m[1]}/download-ticket`), { method: 'POST', headers: m[2] ? { 'x-file-token': decodeURIComponent(m[2]) } : {} });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          setDlMsg(j.error || 'Download is not available right now.');
+          if (j.limitReached) setFile({ ...file, downloadLimitReached: true, downloadsLeft: 0 });
+          return;
+        }
+        href = apiUrl(j.url);
+        if (j.downloadsLeft !== null && j.downloadsLeft !== undefined) {
+          setFile({ ...file, downloadsLeft: j.downloadsLeft, downloadLimitReached: j.downloadsLeft <= 0 });
+        }
+      } catch {
+        setDlMsg('Could not reach the server. Please try again.');
+        return;
+      }
+    }
     const a = document.createElement('a');
-    a.href = apiUrl(file.dataUrl);
+    a.href = href;
     a.download = file.name;
     document.body.appendChild(a);
     a.click();
@@ -338,6 +362,12 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
 
               {/* Actions */}
               <div className="flex items-center gap-2 shrink-0">
+                {canDownload && file.downloadsLeft != null && (
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{file.downloadsLeft} download{file.downloadsLeft === 1 ? '' : 's'} left</span>
+                )}
+                {file.allowDownload !== false && file.downloadLimitReached && (
+                  <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">Download limit reached</span>
+                )}
                 <button
                   type="button"
                   onClick={handleCopyLink}
@@ -359,6 +389,8 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
                 )}
               </div>
             </div>
+
+            {dlMsg && <p className="px-5 sm:px-6 pb-3 text-xs font-semibold text-rose-600">{dlMsg}</p>}
 
             {/* Media Body */}
             <div className="p-4 sm:p-6 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-center min-h-[360px]">
@@ -393,13 +425,20 @@ export const PublicFileView: React.FC<PublicFileViewProps> = ({
                   />
                 </div>
               ) : isPdf ? (
-                <div className="w-full h-[520px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col">
-                  <iframe
-                    src={`${apiUrl(file.dataUrl)}#toolbar=1`}
-                    title={file.name}
-                    className="w-full flex-1 border-0"
-                  />
-                </div>
+                canDownload ? (
+                  <div className="w-full h-[520px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col">
+                    <iframe
+                      src={`${apiUrl(file.dataUrl)}#toolbar=1`}
+                      title={file.name}
+                      className="w-full flex-1 border-0"
+                    />
+                  </div>
+                ) : (
+                  // Downloads are off: draw pages ourselves so the browser's PDF toolbar (download / print) never appears
+                  <div className="w-full max-w-3xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-3 shadow-sm">
+                    <PdfCanvasViewer url={apiUrl(file.dataUrl)} />
+                  </div>
+                )
               ) : (
                 <div className="p-8 text-center max-w-sm">
                   <FileText className="h-16 w-16 text-indigo-400 mx-auto mb-3" />

@@ -71,6 +71,8 @@ export interface PublicFileRecord {
   ownerUid?: string;
   passwordHash?: string;
   allowDownload?: boolean;
+  maxDownloads?: number; // 0 / unset = unlimited
+  downloadCount?: number;
 }
  
 // Ensure storage directory exists
@@ -1650,7 +1652,7 @@ async function startServer() {
         const range = req.headers.range;
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'public, max-age=3600');
-        res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+        res.setHeader('Content-Disposition', `${res.locals.attachment ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
         if (range) {
           const m = /bytes=(\d*)-(\d*)/.exec(range);
           let start = m && m[1] ? parseInt(m[1], 10) : 0;
@@ -1698,7 +1700,7 @@ async function startServer() {
           'Content-Length': fileSize,
           'Content-Type': file.type || 'application/octet-stream',
           'Accept-Ranges': 'bytes',
-          'Content-Disposition': `inline; filename="${encodeURIComponent(file.name)}"`,
+          'Content-Disposition': `${res.locals.attachment ? 'attachment' : 'inline'}; filename="${encodeURIComponent(file.name)}"`,
         });
         return fs.createReadStream(filePath).pipe(res);
       }
@@ -1713,7 +1715,7 @@ async function startServer() {
           res.setHeader('Content-Type', mime);
           res.setHeader('Content-Length', buffer.length);
           res.setHeader('Accept-Ranges', 'bytes');
-          res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(file.name)}"`);
+          res.setHeader('Content-Disposition', `${res.locals.attachment ? 'attachment' : 'inline'}; filename="${encodeURIComponent(file.name)}"`);
           return res.send(buffer);
         }
       } catch (err) {
@@ -1780,6 +1782,9 @@ async function startServer() {
       url: publicFile.url && String(publicFile.url).startsWith('data:') ? rawUrl : (passwordHash ? rawUrl : publicFile.url),
       previewUrl: passwordHash ? undefined : publicFile.previewUrl,
       allowDownload: (file as any).allowDownload !== false,
+      downloadLimitReached: !!((file as any).maxDownloads > 0 && ((file as any).downloadCount || 0) >= (file as any).maxDownloads),
+      maxDownloads: (file as any).maxDownloads > 0 ? (file as any).maxDownloads : 0,
+      downloadsLeft: (file as any).maxDownloads > 0 ? Math.max(0, (file as any).maxDownloads - ((file as any).downloadCount || 0)) : null,
       isExpired,
       rawUrl,
     });
@@ -1797,6 +1802,40 @@ async function startServer() {
     res.json({ token: unlockToken(file.passwordHash, file.id) });
   });
 
+  // Download tickets: each download is counted on the server (so owners can cap downloads), then served as an attachment.
+  const TICKET_SECRET = crypto.randomBytes(32);
+  const ticketSig = (id: string, exp: number) => crypto.createHmac('sha256', TICKET_SECRET).update(`${id}.${exp}`).digest('hex').slice(0, 32);
+  const findFile = (idRaw: string): any => {
+    const key = normalizeServerKey(idRaw).toLowerCase();
+    return publicFiles.get(idRaw) || publicFiles.get(key) ||
+      Array.from(publicFiles.values()).find((f: any) => f.id.toLowerCase() === key || (f.customSlug || '').toLowerCase() === key);
+  };
+  app.post('/api/files/:id/download-ticket', rateLimit(30), (req, res) => {
+    const file = findFile(req.params.id);
+    if (!file) return res.status(404).json({ error: 'File not found.' });
+    if (file.expirationDate && Date.now() > new Date(file.expirationDate).getTime()) return res.status(410).json({ error: 'This file has expired.' });
+    const tok = String(req.headers['x-file-token'] || '');
+    if (file.passwordHash && tok !== unlockToken(file.passwordHash, file.id)) return res.status(401).json({ error: 'Password required.' });
+    if (file.allowDownload === false) return res.status(403).json({ error: 'Downloads are turned off for this file.' });
+    const max = Number(file.maxDownloads) || 0;
+    if (max > 0 && (file.downloadCount || 0) >= max) return res.status(403).json({ error: 'The download limit for this file has been reached.', limitReached: true });
+    file.downloadCount = (file.downloadCount || 0) + 1;
+    savePublicFiles();
+    const exp = Date.now() + 60_000;
+    const url = `/api/files/${encodeURIComponent(file.id)}/download?e=${exp}&t=${ticketSig(file.id, exp)}${file.passwordHash ? `&k=${tok}` : ''}`;
+    res.json({ url, downloadsLeft: max > 0 ? Math.max(0, max - file.downloadCount) : null });
+  });
+  app.get('/api/files/:id/download', rateLimit(60), (req, res) => {
+    const file = findFile(req.params.id);
+    const exp = Number(req.query.e);
+    if (!file || !exp || Date.now() > exp || String(req.query.t || '') !== ticketSig(file.id, exp)) {
+      return res.status(403).send('This download link has expired. Go back to the file page and press Download again.');
+    }
+    res.locals.attachment = true;
+    req.url = `/api/files/${encodeURIComponent(file.id)}/raw${file.passwordHash ? `?k=${encodeURIComponent(String(req.query.k || ''))}` : ''}`;
+    (app as any).handle(req, res, () => res.status(404).send('File not found'));
+  });
+
   // Owner-only settings: password + download permission (no need to re-upload the file)
   app.post('/api/files/:id/settings', rateLimit(40), requireUser, (req, res) => {
     const key = normalizeServerKey(req.params.id).toLowerCase();
@@ -1807,11 +1846,17 @@ async function startServer() {
     if (file.ownerUid && uid && file.ownerUid !== uid) return res.status(403).json({ error: 'This file belongs to another account.' });
     if (!file.ownerUid && uid) file.ownerUid = uid;
     if (typeof req.body?.allowDownload === 'boolean') file.allowDownload = req.body.allowDownload;
+    if (req.body?.maxDownloads !== undefined) {
+      const n = Math.floor(Number(req.body.maxDownloads));
+      if (!isFinite(n) || n < 0 || n > 1_000_000) return res.status(400).json({ error: 'Download limit must be a whole number from 0 (unlimited) to 1,000,000.' });
+      file.maxDownloads = n;
+    }
+    if (req.body?.resetDownloads === true) file.downloadCount = 0;
     if (typeof req.body?.password === 'string') {
       file.passwordHash = req.body.password ? hashPassword(req.body.password.slice(0, 100)) : undefined;
     }
     savePublicFiles();
-    res.json({ success: true, hasPassword: !!file.passwordHash, allowDownload: file.allowDownload !== false });
+    res.json({ success: true, hasPassword: !!file.passwordHash, allowDownload: file.allowDownload !== false, maxDownloads: file.maxDownloads || 0, downloadCount: file.downloadCount || 0 });
   });
  
   // Delete a hosted file: record, bytes (local disk + Firestore chunks) and the short link that opens it.
