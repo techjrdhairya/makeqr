@@ -1479,7 +1479,7 @@ async function startServer() {
     if (!u) return res.status(401).json({ error: 'Please sign in first.' });
     try {
       const r = await store.createApiKey(u.uid, req.body?.label);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, key: r.key, kid: r.kid });
     } catch (e) { console.error('key create failed:', e); res.status(500).json({ error: 'Could not create the key.' }); }
   });
@@ -1489,7 +1489,7 @@ async function startServer() {
     if (!u) return res.status(401).json({ error: 'Please sign in first.' });
     try {
       const r = await store.revokeApiKey(u.uid, req.params.kid);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true });
     } catch (e) { console.error('key revoke failed:', e); res.status(500).json({ error: 'Could not revoke the key.' }); }
   });
@@ -2049,7 +2049,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.buyShopItem(u.uid, String(req.body?.itemId || ''));
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, newCoins: r.newCoins, itemName: r.itemName, shop: await store.getShopState(u.uid) });
     } catch (e) { shopFail(res, e, 'buy'); }
   });
@@ -2057,7 +2057,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.setFlair(u.uid, req.body?.flair ? String(req.body.flair) : null);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, shop: await store.getShopState(u.uid) });
     } catch (e) { shopFail(res, e, 'flair'); }
   });
@@ -2074,7 +2074,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.publishTemplate(u.uid, req.body?.name, req.body?.design);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, id: r.id });
     } catch (e) { shopFail(res, e, 'template publish'); }
   });
@@ -2082,7 +2082,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.deleteTemplate(u.uid, req.params.id);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true });
     } catch (e) { shopFail(res, e, 'template delete'); }
   });
@@ -2090,7 +2090,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.useTemplate(u.uid, req.params.id);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, rewarded: r.rewarded });
     } catch (e) { shopFail(res, e, 'template use'); }
   });
@@ -2102,7 +2102,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.dailyCheckIn(u.uid);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, streak: r.streak, reward: r.reward, newCoins: r.newCoins, shop: await store.getShopState(u.uid) });
     } catch (e) { shopFail(res, e, 'checkin'); }
   });
@@ -2123,7 +2123,7 @@ async function startServer() {
     const u = await shopUser(req, res); if (!u) return;
     try {
       const r = await store.giftCoins(u.uid, String(req.body?.code || ''), req.body?.amount);
-      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      if (r.ok === false) return res.status(r.status).json({ error: r.error });
       res.json({ success: true, newCoins: r.newCoins, toName: r.toName, amount: r.amount, shop: await store.getShopState(u.uid) });
     } catch (e) { shopFail(res, e, 'gift'); }
   });

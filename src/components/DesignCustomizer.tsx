@@ -1018,7 +1018,7 @@ export const DesignCustomizer: React.FC<DesignCustomizerProps> = ({ config, onCh
                     : `${config.errorCorrectionLevel} Level`}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {[
                   { id: 'L', label: 'L (7%)', desc: 'Low density' },
                   { id: 'M', label: 'M (15%)', desc: 'Standard' },

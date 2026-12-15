@@ -3,7 +3,7 @@ import type { ExclusiveDesign } from './tiers';
 
 export interface CommunityTemplate { id: string; name: string; by: string; design: Omit<ExclusiveDesign, 'id' | 'name' | 'tier'>; uses: number; mine: boolean; createdAt: number }
 
-type Res<T> = { ok: true; data: T } | { ok: false; error: string };
+type Res<T> = { ok: boolean; data?: T; error?: string };
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<Res<T>> {
   try {
     const r = await fetch(url, { method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });

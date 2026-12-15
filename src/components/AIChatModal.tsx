@@ -325,7 +325,7 @@ How can I help you today? Ask a question below or pick a quick suggestion!`,
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="relative flex h-[90vh] max-h-[820px] w-full max-w-4xl flex-col rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
+      <div className="relative flex h-[90dvh] max-h-[820px] w-full max-w-4xl flex-col rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
         
         {/* Top Header */}
         <div className="flex flex-wrap items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80">

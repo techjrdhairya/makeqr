@@ -26,7 +26,7 @@ export const TierCelebration: React.FC = () => {
       {pieces.map((p, i) => (
         <span key={i} className="tier-confetti" style={{ left: `${p.left}%`, background: p.color, animationDelay: `${p.delay}s`, animationDuration: `${p.dur}s`, ['--dx' as any]: p.dx }} />
       ))}
-      <div className="tier-pop relative w-full max-w-sm overflow-hidden rounded-3xl border border-white/20 bg-slate-900 p-7 text-center text-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="tier-pop relative w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-3xl border border-white/20 bg-slate-900 p-7 text-center text-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="tier-glow pointer-events-none absolute left-1/2 top-10 h-48 w-48 -translate-x-1/2 rounded-full blur-3xl" style={{ background: tierUp.glow }} />
         <p className="relative text-[11px] font-bold uppercase tracking-[0.2em] text-slate-300">New membership tier</p>
         <div className="tier-float relative mx-auto mt-5 flex h-28 w-28 items-center justify-center rounded-[2rem] shadow-2xl" style={{ background: tierUp.gradient, boxShadow: `0 10px 50px ${tierUp.glow}` }}>

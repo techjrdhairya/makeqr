@@ -23,7 +23,7 @@ export interface LeaderboardState {
   me: { rank: number; earned: number } | null;
 }
 
-type Res<T> = { ok: true; data: T } | { ok: false; error: string };
+type Res<T> = { ok: boolean; data?: T; error?: string };
 async function call<T>(url: string, body?: unknown): Promise<Res<T>> {
   try {
     const r = await fetch(url, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

@@ -122,7 +122,7 @@ export const QRAnalyticsModal: React.FC<QRAnalyticsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden transition-all"
+        className="relative w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden transition-all"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -441,22 +441,22 @@ export const QRAnalyticsModal: React.FC<QRAnalyticsModalProps> = ({
               {/* Tab 3: Devices Breakdown */}
               {activeTab === 'devices' && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-center">
+                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                    <div className="p-2.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-center">
                       <Smartphone className="h-5 w-5 text-indigo-500 mx-auto mb-1" />
                       <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Mobile</div>
                       <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">{mobilePct}%</div>
                       <div className="text-[10px] text-slate-400">{devices.mobile || 0} scans</div>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-center">
+                    <div className="p-2.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-center">
                       <Monitor className="h-5 w-5 text-emerald-500 mx-auto mb-1" />
                       <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Desktop</div>
                       <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">{desktopPct}%</div>
                       <div className="text-[10px] text-slate-400">{devices.desktop || 0} scans</div>
                     </div>
 
-                    <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-center">
+                    <div className="p-2.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-center">
                       <Tablet className="h-5 w-5 text-amber-500 mx-auto mb-1" />
                       <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Tablet</div>
                       <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">{tabletPct}%</div>

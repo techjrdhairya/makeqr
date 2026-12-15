@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Copy, Check, KeyRound, Trash2, Loader2 } from 'lucide-react';
 
 type Key = { kid: string; label: string; prefix: string; createdAt: number; lastUsedAt: number; uses: number };
-type Res<T> = { ok: true; data: T } | { ok: false; error: string };
+type Res<T> = { ok: boolean; data?: T; error?: string };
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<Res<T>> {
   try {
     const r = await fetch(url, { method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
@@ -61,7 +61,7 @@ export const ApiKeysModal: React.FC<{ onClose: () => void }> = ({ onClose }) => 
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-900 dark:text-white"><KeyRound className="h-5 w-5 text-indigo-500" /> Developer API</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="h-5 w-5" /></button>

@@ -149,7 +149,7 @@ export const GeoInputs: React.FC<GeoInputsProps> = ({ config, onChange, onOpenAI
         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
           Preferred Map App Format
         </label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2">
           {[
             { id: 'google', label: 'Google Maps' },
             { id: 'apple', label: 'Apple Maps' },

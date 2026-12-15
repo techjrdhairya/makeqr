@@ -45,7 +45,7 @@ export const CryptoInputs: React.FC<CryptoInputsProps> = ({ config, onChange }) 
       </div>
 
       {/* Currency Selector */}
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {currencies.map((c) => (
           <button
             key={c.id}

@@ -21,7 +21,7 @@ export const OrganiseModal: React.FC<{
   const inputCls = 'w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white';
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center" onClick={onClose} role="dialog" aria-modal="true" aria-label="Organise QR code">
-      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Organise</h3>
@@ -52,10 +52,11 @@ export const OrganiseModal: React.FC<{
 
 /** Compare tags (campaigns) by number of codes and real scans. */
 export const CampaignPanel: React.FC<{ items: SavedQR[]; scanCounts: Record<string, number>; onPickTag: (t: string) => void }> = ({ items, scanCounts, onPickTag }) => {
-  const rows = new Map<string, { tag: string; codes: number; tracked: number; scans: number; best?: { name: string; scans: number } }>();
+  type Row = { tag: string; codes: number; tracked: number; scans: number; best?: { name: string; scans: number } };
+  const rows = new Map<string, Row>();
   for (const it of items) {
     for (const tag of it.tags || []) {
-      const r = rows.get(tag) || { tag, codes: 0, tracked: 0, scans: 0 };
+      const r: Row = rows.get(tag) || { tag, codes: 0, tracked: 0, scans: 0 };
       r.codes++;
       const n = scanCounts[it.id];
       if (n !== undefined) {

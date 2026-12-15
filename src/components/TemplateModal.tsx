@@ -447,7 +447,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({ isOpen, onClose, o
       aria-modal="true"
       aria-label="Brand templates"
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="relative flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-100 px-5 pb-4 pt-5 dark:border-slate-800">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">

@@ -135,7 +135,7 @@ export const PagePublicView: React.FC<{ pageId: string; onCreateNewQR: () => voi
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4" onClick={() => setLightbox(null)} role="dialog" aria-modal="true">
           <button type="button" aria-label="Close" className="absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white cursor-pointer"><X className="h-5 w-5" /></button>
           <figure className="max-h-full max-w-full text-center">
-            <img src={page.gallery.items[lightbox].src} alt={page.gallery.items[lightbox].caption || ''} className="max-h-[80vh] max-w-full rounded-lg object-contain" />
+            <img src={page.gallery.items[lightbox].src} alt={page.gallery.items[lightbox].caption || ''} className="max-h-[80dvh] max-w-full rounded-lg object-contain" />
             {page.gallery.items[lightbox].caption && <figcaption className="mt-2 text-sm text-white">{page.gallery.items[lightbox].caption}</figcaption>}
           </figure>
         </div>

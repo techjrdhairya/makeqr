@@ -508,7 +508,7 @@ export const QRPreviewCard: React.FC<QRPreviewCardProps> = ({
         {/* 3. PHONE VIEW */}
         {mockupMode === 'phone' && (
           <div className="relative z-10 flex flex-col items-center py-2">
-            <div className="w-[280px] rounded-[38px] bg-slate-900 p-3.5 shadow-2xl ring-1 ring-slate-800 relative">
+            <div className="w-[280px] max-w-full rounded-[38px] bg-slate-900 p-3.5 shadow-2xl ring-1 ring-slate-800 relative">
               {/* Speaker pill & Dynamic Island */}
               <div className="mx-auto h-4 w-24 rounded-full bg-slate-950 mb-3 flex items-center justify-center">
                 <div className="h-1.5 w-1.5 rounded-full bg-slate-700 mr-2" />

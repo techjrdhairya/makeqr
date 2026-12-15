@@ -71,7 +71,7 @@ export const PdfCanvasViewer: React.FC<{ url: string }> = ({ url }) => {
       <style>{'@media print { .pdf-view-only { display: none !important; } }'}</style>
       {state === 'loading' && <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading document…</div>}
       {state === 'error' && <p className="py-10 text-center text-sm font-semibold text-rose-600">This document can’t be previewed right now. Please try again later.</p>}
-      <div ref={boxRef} className="pdf-view-only max-h-[620px] select-none overflow-y-auto rounded-xl" style={{ userSelect: 'none', WebkitUserSelect: 'none' }} />
+      <div ref={boxRef} className="pdf-view-only max-h-[min(620px,70dvh)] select-none overflow-y-auto rounded-xl" style={{ userSelect: 'none', WebkitUserSelect: 'none' }} />
       {state === 'ready' && <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] text-slate-400"><ShieldCheck className="h-3.5 w-3.5" /> View-only document · {pages} page{pages === 1 ? '' : 's'}</p>}
     </div>
   );

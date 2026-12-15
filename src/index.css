@@ -6,6 +6,14 @@ body {
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
 }
 
+/* ---- Screen-fit safety net ---- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { max-width: 100%; overflow-x: hidden; overflow-x: clip; } /* no sideways scrolling, sticky header still works */
+body { overflow-wrap: break-word; }
+/* 100vh is taller than the visible area on phones (address bar); use the dynamic viewport where supported */
+.min-h-screen { min-height: 100vh; min-height: 100dvh; }
+pre { max-width: 100%; overflow-x: auto; }
+
 
 /* ---- Membership tiers ---- */
 @keyframes tier-shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
